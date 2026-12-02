@@ -1,0 +1,70 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Python: Current File",
+            "type": "debugpy",
+            "request": "launch",
+            // Use the interpreter recorded by `isaaclab --editor`; VS Code skips wrapper scripts such as python.sh
+            "python": "${config:python.defaultInterpreterPath}",
+            "program": "${file}",
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "Train V2vIntersection-Balance-Marl-Cartpole-Direct with skrl (MAPPO)",
+            "type": "debugpy",
+            "request": "launch",
+            "python": "${config:python.defaultInterpreterPath}",
+            "module": "isaaclab",
+            "args": [
+                "train",
+                "--rl_library", "skrl",
+                "--task", "V2vIntersection-Balance-Marl-Cartpole-Direct",
+                "--num_envs", "4096",
+                "--algorithm", "MAPPO"            ],
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "Play V2vIntersection-Balance-Marl-Cartpole-Direct with skrl (MAPPO)",
+            "type": "debugpy",
+            "request": "launch",
+            "python": "${config:python.defaultInterpreterPath}",
+            "module": "isaaclab",
+            "args": [
+                "play",
+                "--rl_library", "skrl",
+                "--task", "V2vIntersection-Balance-Marl-Cartpole-Direct",
+                "--num_envs", "32",
+                "--algorithm", "MAPPO"            ],
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "Train V2vIntersection-Balance-Marl-Cartpole-Direct with skrl (IPPO)",
+            "type": "debugpy",
+            "request": "launch",
+            "python": "${config:python.defaultInterpreterPath}",
+            "module": "isaaclab",
+            "args": [
+                "train",
+                "--rl_library", "skrl",
+                "--task", "V2vIntersection-Balance-Marl-Cartpole-Direct",
+                "--num_envs", "4096",
+                "--algorithm", "IPPO"            ],
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "Play V2vIntersection-Balance-Marl-Cartpole-Direct with skrl (IPPO)",
+            "type": "debugpy",
+            "request": "launch",
+            "python": "${config:python.defaultInterpreterPath}",
+            "module": "isaaclab",
+            "args": [
+                "play",
+                "--rl_library", "skrl",
+                "--task", "V2vIntersection-Balance-Marl-Cartpole-Direct",
+                "--num_envs", "32",
+                "--algorithm", "IPPO"            ],
+            "console": "integratedTerminal"
+        },
+    ]
+}
