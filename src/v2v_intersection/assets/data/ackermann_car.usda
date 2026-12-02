@@ -1,0 +1,260 @@
+#usda 1.0
+(
+    defaultPrim = "Car"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Car"
+{
+    def Scope "Materials"
+    {
+        def Material "TirePhysicsMaterial" (
+            prepend apiSchemas = ["PhysicsMaterialAPI"]
+        )
+        {
+            float physics:dynamicFriction = 0.95
+            float physics:restitution = 0
+            float physics:staticFriction = 1.1
+        }
+    }
+
+    def Xform "chassis" (
+        prepend apiSchemas = ["PhysicsArticulationRootAPI", "PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsFilteredPairsAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, -0.46)
+        float3 physics:diagonalInertia = (420, 1800, 2000)
+        rel physics:filteredPairs = [
+            </Car/wheel_fl>,
+            </Car/wheel_fr>,
+            </Car/wheel_rl>,
+            </Car/wheel_rr>,
+        ]
+        float physics:mass = 1300
+        double3 xformOp:translate = (0, 0, 0.96)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Cube "body_geom" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            uniform token purpose = "guide"
+            double size = 1
+            float3 xformOp:scale = (4, 1.8, 0.56)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+        }
+
+        def Cube "body_visual"
+        {
+            color3f[] primvars:displayColor = [(0.14, 0.45, 0.78)]
+            double size = 1
+            float3 xformOp:scale = (4, 1.8, 0.56)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+        }
+
+        def Cube "cabin_visual"
+        {
+            color3f[] primvars:displayColor = [(0.82, 0.88, 0.94)]
+            double size = 1
+            float3 xformOp:scale = (2, 1.45, 0.44)
+            double3 xformOp:translate = (-0.25, 0, 0.5)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "nose_visual"
+        {
+            color3f[] primvars:displayColor = [(0.95, 0.95, 0.75)]
+            double size = 1
+            float3 xformOp:scale = (0.08, 1.5, 0.16)
+            double3 xformOp:translate = (1.97, 0, 0.02)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+
+    def Scope "Joints"
+    {
+        def PhysicsRevoluteJoint "steer_fl_joint"
+        {
+            uniform token physics:axis = "Z"
+            rel physics:body0 = </Car/chassis>
+            rel physics:body1 = </Car/knuckle_fl>
+            point3f physics:localPos0 = (1.3, 0.8, -0.64)
+            point3f physics:localPos1 = (0, 0, 0)
+            quatf physics:localRot0 = (1, 0, 0, 0)
+            quatf physics:localRot1 = (1, 0, 0, 0)
+            float physics:lowerLimit = -32
+            float physics:upperLimit = 32
+        }
+
+        def PhysicsRevoluteJoint "wheel_fl_joint"
+        {
+            uniform token physics:axis = "Y"
+            rel physics:body0 = </Car/knuckle_fl>
+            rel physics:body1 = </Car/wheel_fl>
+            point3f physics:localPos0 = (0, 0, 0)
+            point3f physics:localPos1 = (0, 0, 0)
+            quatf physics:localRot0 = (1, 0, 0, 0)
+            quatf physics:localRot1 = (1, 0, 0, 0)
+        }
+
+        def PhysicsRevoluteJoint "steer_fr_joint"
+        {
+            uniform token physics:axis = "Z"
+            rel physics:body0 = </Car/chassis>
+            rel physics:body1 = </Car/knuckle_fr>
+            point3f physics:localPos0 = (1.3, -0.8, -0.64)
+            point3f physics:localPos1 = (0, 0, 0)
+            quatf physics:localRot0 = (1, 0, 0, 0)
+            quatf physics:localRot1 = (1, 0, 0, 0)
+            float physics:lowerLimit = -32
+            float physics:upperLimit = 32
+        }
+
+        def PhysicsRevoluteJoint "wheel_fr_joint"
+        {
+            uniform token physics:axis = "Y"
+            rel physics:body0 = </Car/knuckle_fr>
+            rel physics:body1 = </Car/wheel_fr>
+            point3f physics:localPos0 = (0, 0, 0)
+            point3f physics:localPos1 = (0, 0, 0)
+            quatf physics:localRot0 = (1, 0, 0, 0)
+            quatf physics:localRot1 = (1, 0, 0, 0)
+        }
+
+        def PhysicsRevoluteJoint "wheel_rl_joint"
+        {
+            uniform token physics:axis = "Y"
+            rel physics:body0 = </Car/chassis>
+            rel physics:body1 = </Car/wheel_rl>
+            point3f physics:localPos0 = (-1.3, 0.8, -0.64)
+            point3f physics:localPos1 = (0, 0, 0)
+            quatf physics:localRot0 = (1, 0, 0, 0)
+            quatf physics:localRot1 = (1, 0, 0, 0)
+        }
+
+        def PhysicsRevoluteJoint "wheel_rr_joint"
+        {
+            uniform token physics:axis = "Y"
+            rel physics:body0 = </Car/chassis>
+            rel physics:body1 = </Car/wheel_rr>
+            point3f physics:localPos0 = (-1.3, -0.8, -0.64)
+            point3f physics:localPos1 = (0, 0, 0)
+            quatf physics:localRot0 = (1, 0, 0, 0)
+            quatf physics:localRot1 = (1, 0, 0, 0)
+        }
+    }
+
+    def Xform "knuckle_fl" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        float3 physics:diagonalInertia = (0.05, 0.05, 0.05)
+        float physics:mass = 5
+        double3 xformOp:translate = (1.3, 0.8, 0.32)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "wheel_fl" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        float3 physics:diagonalInertia = (0.66675, 1.152, 0.66675)
+        float physics:mass = 22.5
+        double3 xformOp:translate = (1.3, 0.8, 0.32)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Cylinder "tire_geom" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            double height = 0.22
+            rel material:binding:physics = </Car/Materials/TirePhysicsMaterial> (
+                bindMaterialAs = "weakerThanDescendants"
+            )
+            color3f[] primvars:displayColor = [(0.12, 0.12, 0.14)]
+            double radius = 0.32
+        }
+    }
+
+    def Xform "knuckle_fr" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        float3 physics:diagonalInertia = (0.05, 0.05, 0.05)
+        float physics:mass = 5
+        double3 xformOp:translate = (1.3, -0.8, 0.32)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "wheel_fr" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        float3 physics:diagonalInertia = (0.66675, 1.152, 0.66675)
+        float physics:mass = 22.5
+        double3 xformOp:translate = (1.3, -0.8, 0.32)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Cylinder "tire_geom" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            double height = 0.22
+            rel material:binding:physics = </Car/Materials/TirePhysicsMaterial> (
+                bindMaterialAs = "weakerThanDescendants"
+            )
+            color3f[] primvars:displayColor = [(0.12, 0.12, 0.14)]
+            double radius = 0.32
+        }
+    }
+
+    def Xform "wheel_rl" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        float3 physics:diagonalInertia = (0.66675, 1.152, 0.66675)
+        float physics:mass = 22.5
+        double3 xformOp:translate = (-1.3, 0.8, 0.32)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Cylinder "tire_geom" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            double height = 0.22
+            rel material:binding:physics = </Car/Materials/TirePhysicsMaterial> (
+                bindMaterialAs = "weakerThanDescendants"
+            )
+            color3f[] primvars:displayColor = [(0.12, 0.12, 0.14)]
+            double radius = 0.32
+        }
+    }
+
+    def Xform "wheel_rr" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        float3 physics:diagonalInertia = (0.66675, 1.152, 0.66675)
+        float physics:mass = 22.5
+        double3 xformOp:translate = (-1.3, -0.8, 0.32)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Cylinder "tire_geom" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            double height = 0.22
+            rel material:binding:physics = </Car/Materials/TirePhysicsMaterial> (
+                bindMaterialAs = "weakerThanDescendants"
+            )
+            color3f[] primvars:displayColor = [(0.12, 0.12, 0.14)]
+            double radius = 0.32
+        }
+    }
+}
+

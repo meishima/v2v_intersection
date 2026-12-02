@@ -1,0 +1,568 @@
+"""GPU-vectorized DirectMARLEnv for V2V-MARL Unsignalized Intersections."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+import torch
+
+from isaaclab.envs import DirectMARLEnv
+from isaaclab.utils.math import euler_xyz_from_quat, quat_from_euler_xyz
+
+from .eco_metrics import EcoModelCfg, compute_vt_cpem_power_kw
+from .lidar import VectorizedLidar2D
+from .road_network import IntersectionRoadNetwork, RoadGeometryCfg, wrap_angle
+
+if TYPE_CHECKING:
+    from .env_cfg import IntersectionMarlEnvCfg
+
+
+def _read_root_pose_vel(car) -> tuple[torch.Tensor, torch.Tensor]:
+    """Read (pose[N,7], vel[N,6]) across Isaac Lab 3.0 backend data wrappers."""
+    data = car.data
+    if hasattr(data, "root_pose_w"):
+        pose = data.root_pose_w.torch
+    elif hasattr(data, "root_link_pose_w"):
+        pose = data.root_link_pose_w.torch
+    else:
+        pose = torch.cat([data.root_pos_w.torch, data.root_quat_w.torch], dim=-1)
+
+    if hasattr(data, "root_vel_w"):
+        vel = data.root_vel_w.torch
+    elif hasattr(data, "root_link_vel_w"):
+        vel = data.root_link_vel_w.torch
+    else:
+        vel = torch.cat([data.root_lin_vel_w.torch, data.root_ang_vel_w.torch], dim=-1)
+    return pose, vel
+
+
+class IntersectionMarlEnv(DirectMARLEnv):
+    """Multi-agent Ackermann eco-driving environment at an unsignalized 4-way intersection."""
+
+    cfg: IntersectionMarlEnvCfg
+
+    def __init__(self, cfg: IntersectionMarlEnvCfg, render_mode: str | None = None, **kwargs):
+        super().__init__(cfg, render_mode, **kwargs)
+
+        self.agent_names: list[str] = list(self.cfg.possible_agents)
+        self._num_cars: int = len(self.agent_names)
+        self.dt_ctrl: float = self.cfg.sim.dt * self.cfg.decimation
+
+        self.cars = [self.scene[name] for name in self.agent_names]
+        self.road = IntersectionRoadNetwork(RoadGeometryCfg(), device=self.device)
+        self.eco_cfg = EcoModelCfg()
+
+        self.lidar = VectorizedLidar2D(
+            num_rays=self.cfg.num_lidar_rays,
+            max_range=self.cfg.lidar_max_range_m,
+            device=self.device,
+        )
+
+        # Resolve joint indices once from car_0 (all vehicles share the same USD schema)
+        self._steer_fl_idx, _ = self.cars[0].find_joints("steer_fl_joint")
+        self._steer_fr_idx, _ = self.cars[0].find_joints("steer_fr_joint")
+        self._wheel_fl_idx, _ = self.cars[0].find_joints("wheel_fl_joint")
+        self._wheel_fr_idx, _ = self.cars[0].find_joints("wheel_fr_joint")
+        self._wheel_rl_idx, _ = self.cars[0].find_joints("wheel_rl_joint")
+        self._wheel_rr_idx, _ = self.cars[0].find_joints("wheel_rr_joint")
+        self._steer_ids = [self._steer_fl_idx[0], self._steer_fr_idx[0]]
+        self._wheel_ids = [
+            self._wheel_fl_idx[0],
+            self._wheel_fr_idx[0],
+            self._wheel_rl_idx[0],
+            self._wheel_rr_idx[0],
+        ]
+
+        # Per-car state buffers: shape (num_envs, num_agents)
+        n_e, n_a = self.num_envs, self._num_cars
+        self.approach_ids = torch.zeros((n_e, n_a), dtype=torch.long, device=self.device)
+        self.maneuver_ids = torch.zeros((n_e, n_a), dtype=torch.long, device=self.device)
+        self.target_speed = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
+        self.cmd_steer = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
+        self.prev_cmd_steer = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
+        self.cmd_accel = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
+        self.prev_cmd_accel = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
+        self.ctrl_jerk = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
+
+        # Running EMA metrics logged every step for reliable TensorBoard curves
+        self._ema_metrics = {
+            "success_rate": 0.0,
+            "collision_rate": 0.0,
+            "offroad_rate": 0.0,
+            "mean_energy_wh": 0.0,
+            "mean_cte_m": 0.0,
+            "mean_speed_mps": 0.0,
+        }
+        self._ema_initialized = False
+        self._man_done = torch.zeros(3, dtype=torch.long, device=self.device)
+        self._man_succ = torch.zeros(3, dtype=torch.long, device=self.device)
+        self._ep_report_count = 0
+        self.prev_v_long = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
+        self.prev_accel = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
+        self.prev_progress = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
+        self.finished = torch.zeros((n_e, n_a), dtype=torch.bool, device=self.device)
+        self.just_finished = torch.zeros((n_e, n_a), dtype=torch.bool, device=self.device)
+
+        # Telemetry accumulators (per episode)
+        self.episode_energy_wh = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
+        self.step_power_kw = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
+        self.step_jerk = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
+
+        self._lidar_norm = torch.ones((n_e, n_a, self.cfg.num_lidar_rays), device=self.device)
+        self.ep_cte_sum = torch.zeros((n_e, n_a), device=self.device)
+        self.ep_speed_sum = torch.zeros((n_e, n_a), device=self.device)
+        self.ep_steps = torch.zeros(n_e, device=self.device)
+
+        # Cached kinematics updated each step
+        self._x = torch.zeros((n_e, n_a), device=self.device)
+        self._y = torch.zeros((n_e, n_a), device=self.device)
+        self._yaw = torch.zeros((n_e, n_a), device=self.device)
+        self._v_long = torch.zeros((n_e, n_a), device=self.device)
+        self._v_lat = torch.zeros((n_e, n_a), device=self.device)
+        self._yaw_rate = torch.zeros((n_e, n_a), device=self.device)
+        self._accel_long = torch.zeros((n_e, n_a), device=self.device)
+        self._vx_w = torch.zeros((n_e, n_a), device=self.device)
+        self._vy_w = torch.zeros((n_e, n_a), device=self.device)
+        self._min_clearance = torch.full((n_e, n_a), 999.0, device=self.device)
+        self._collided = torch.zeros((n_e, n_a), dtype=torch.bool, device=self.device)
+        self._offroad = torch.zeros((n_e, n_a), dtype=torch.bool, device=self.device)
+        self._proj: dict[str, torch.Tensor] = {}
+
+        # 3-circle longitudinal offsets along chassis [m]
+        self._circle_offsets = torch.tensor([-1.1, 0.0, 1.1], device=self.device, dtype=torch.float32)
+
+    # ------------------------------------------------------------------
+    # Control: Ackermann steering + differential wheel velocities
+    # ------------------------------------------------------------------
+    def _pre_physics_step(self, actions: dict[str, torch.Tensor]) -> None:
+        self.prev_cmd_steer.copy_(self.cmd_steer)
+        self.prev_cmd_accel.copy_(self.cmd_accel)
+        for i, name in enumerate(self.agent_names):
+            act = torch.clamp(actions[name], -1.0, 1.0)
+            a_norm = act[:, 0]
+            s_norm = act[:, 1]
+
+            a_cmd = torch.where(
+                a_norm >= 0.0,
+                a_norm * self.cfg.max_accel_mps2,
+                a_norm * self.cfg.max_decel_mps2,
+            )
+            a_cmd = torch.where(self.finished[:, i], torch.full_like(a_cmd, -3.0), a_cmd)
+            self.cmd_accel[:, i] = a_cmd
+            self.target_speed[:, i] = torch.clamp(
+                self.target_speed[:, i] + a_cmd * self.dt_ctrl,
+                min=0.0,
+                max=self.cfg.max_speed_mps,
+            )
+            self.cmd_steer[:, i] = torch.where(self.finished[:, i], torch.zeros_like(s_norm), s_norm)
+        self.ctrl_jerk = (self.cmd_accel - self.prev_cmd_accel) / self.dt_ctrl
+
+    def _apply_action(self) -> None:
+        l_wb = self.cfg.wheelbase
+        l_tw = self.cfg.track_width
+        r_w = self.cfg.wheel_radius
+
+        for i, car in enumerate(self.cars):
+            delta = self.cmd_steer[:, i] * self.cfg.max_steer_rad
+            tan_d = torch.tan(delta)
+
+            # Exact branch-free Ackermann front-wheel angles
+            delta_fl = torch.atan2(l_wb * tan_d, l_wb - 0.5 * l_tw * tan_d)
+            delta_fr = torch.atan2(l_wb * tan_d, l_wb + 0.5 * l_tw * tan_d)
+            steer_targets = torch.stack([delta_fl, delta_fr], dim=-1)
+
+            # Differential angular velocities matching each wheel's ICR path radius
+            kappa = tan_d / l_wb
+            v_cmd = self.target_speed[:, i]
+            scale_rl = 1.0 - 0.5 * l_tw * kappa
+            scale_rr = 1.0 + 0.5 * l_tw * kappa
+            scale_fl = torch.sqrt(scale_rl * scale_rl + (l_wb * kappa) ** 2)
+            scale_fr = torch.sqrt(scale_rr * scale_rr + (l_wb * kappa) ** 2)
+
+            wheel_targets = torch.stack(
+                [
+                    (v_cmd / r_w) * scale_fl,
+                    (v_cmd / r_w) * scale_fr,
+                    (v_cmd / r_w) * scale_rl,
+                    (v_cmd / r_w) * scale_rr,
+                ],
+                dim=-1,
+            )
+
+            car.set_joint_position_target_index(target=steer_targets, joint_ids=self._steer_ids)
+            car.set_joint_velocity_target_index(target=wheel_targets, joint_ids=self._wheel_ids)
+
+    # ------------------------------------------------------------------
+    # State Extraction, Route Projection & 3-Circle Collision Check
+    # ------------------------------------------------------------------
+    def _update_state_cache(self) -> None:
+        env_origins = self.scene.env_origins[:, :2]
+
+        for i, car in enumerate(self.cars):
+            pose, vel = _read_root_pose_vel(car)
+            pos_local = pose[:, :2] - env_origins
+            _, _, yaw = euler_xyz_from_quat(pose[:, 3:7])
+            yaw = wrap_angle(yaw)
+
+            vx = vel[:, 0]
+            vy = vel[:, 1]
+            c = torch.cos(yaw)
+            s = torch.sin(yaw)
+
+            self._x[:, i] = pos_local[:, 0]
+            self._y[:, i] = pos_local[:, 1]
+            self._yaw[:, i] = yaw
+            self._vx_w[:, i] = vx
+            self._vy_w[:, i] = vy
+            self._v_long[:, i] = c * vx + s * vy
+            self._v_lat[:, i] = -s * vx + c * vy
+            self._yaw_rate[:, i] = vel[:, 5]
+
+        # Finite-difference acceleration, jerk, and VT-CPEM energy
+        raw_accel = torch.clamp((self._v_long - self.prev_v_long) / self.dt_ctrl, -10.0, 10.0)
+        self._accel_long = 0.35 * raw_accel + 0.65 * self.prev_accel
+        self.step_jerk = (self._accel_long - self.prev_accel) / self.dt_ctrl
+        self.step_power_kw = compute_vt_cpem_power_kw(self._v_long, self._accel_long, self.eco_cfg)
+        self.episode_energy_wh += torch.clamp(self.step_power_kw, min=0.0) * (self.dt_ctrl / 3.6)
+
+        # Analytical route projection
+        self._proj = self.road.project(self._x, self._y, self._yaw, self.approach_ids, self.maneuver_ids)
+        self._offroad = (~self.finished) & (torch.abs(self._proj["cross_track_err"]) > self.cfg.max_cross_track_err)
+
+        newly_done = (~self.finished) & (self._proj["dist_to_goal"] <= self.cfg.goal_tolerance_m)
+        self.just_finished = newly_done
+        self.finished = self.finished | newly_done
+
+        # Vectorized 3-circle vehicle-to-vehicle clearance & collision detection
+        self._min_clearance.fill_(999.0)
+        self._collided.fill_(False)
+        if self._num_cars > 1:
+            # Circle centers: (E, A, 3, 2)
+            c = torch.cos(self._yaw).unsqueeze(-1)
+            s = torch.sin(self._yaw).unsqueeze(-1)
+            offs = self._circle_offsets.view(1, 1, 3)
+            cx = self._x.unsqueeze(-1) + c * offs
+            cy = self._y.unsqueeze(-1) + s * offs
+            centers = torch.stack([cx, cy], dim=-1)
+
+            # Pairwise distances between agent i's circles and agent j's circles: (E, A, A, 3, 3)
+            diff = centers.unsqueeze(2).unsqueeze(4) - centers.unsqueeze(1).unsqueeze(3)
+            dists = torch.linalg.norm(diff, dim=-1).amin(dim=(-1, -2))  # (E, A, A)
+            clearance = dists - 2.0 * self.cfg.collision_circle_radius
+
+            # Ignore self-pairs and already-finished vehicles
+            eye = torch.eye(self._num_cars, dtype=torch.bool, device=self.device).unsqueeze(0)
+            inactive = self.finished.unsqueeze(2) | self.finished.unsqueeze(1)
+            clearance = clearance.masked_fill(eye | inactive, 999.0)
+
+            self._min_clearance = clearance.amin(dim=-1)
+            self._collided = (~self.finished) & (self._min_clearance < 0.0)
+
+        self._lidar_norm = self.lidar.scan(self._x, self._y, self._yaw, self.finished)
+        self.ep_cte_sum += torch.abs(self._proj["cross_track_err"]) * (~self.finished).float()
+        self.ep_speed_sum += self._v_long * (~self.finished).float()
+        self.ep_steps += 1.0
+
+    # ------------------------------------------------------------------
+    # RL Interface: Dones, Observations, Global State, Rewards, Resets
+    # ------------------------------------------------------------------
+    def _get_dones(self) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]:
+        self._update_state_cache()
+
+        any_collision = torch.any(self._collided, dim=1)
+        any_offroad = torch.any(self._offroad, dim=1)
+        all_finished = torch.all(self.finished, dim=1)
+        env_terminated = any_collision | any_offroad | all_finished
+        env_timeout = self.episode_length_buf >= self.max_episode_length - 1
+
+        terminated = {name: env_terminated for name in self.agent_names}
+        time_outs = {name: env_timeout for name in self.agent_names}
+        return terminated, time_outs
+
+    def _get_observations(self) -> dict[str, torch.Tensor]:
+        proj = self._proj
+        v_max = self.cfg.max_speed_mps
+        v2v_r = self.cfg.v2v_range_m
+        k = self.cfg.k_neighbors
+
+        obs_dict: dict[str, torch.Tensor] = {}
+        maneuver_oh = torch.nn.functional.one_hot(self.maneuver_ids, num_classes=3).float()
+        curv_4m = self.road.curvature_at(proj["progress_s"] + 4.0, self.maneuver_ids)
+        curv_10m = self.road.curvature_at(proj["progress_s"] + 10.0, self.maneuver_ids)
+        curv_18m = self.road.curvature_at(proj["progress_s"] + 18.0, self.maneuver_ids)
+
+        for i, name in enumerate(self.agent_names):
+            ego = torch.stack(
+                [
+                    self._v_long[:, i] / v_max,
+                    self._v_lat[:, i] / v_max,
+                    self._yaw_rate[:, i] / 2.0,
+                    self._accel_long[:, i] / 5.0,
+                    self.cmd_steer[:, i],
+                    torch.clamp(proj["cross_track_err"][:, i] / 3.5, -2.0, 2.0),
+                    torch.sin(proj["heading_err"][:, i]),
+                    torch.cos(proj["heading_err"][:, i]),
+                    torch.clamp(proj["dist_to_conflict"][:, i] / 45.0, -1.0, 1.0),
+                    torch.clamp(proj["dist_to_goal"][:, i] / 90.0, 0.0, 1.2),
+                    proj["path_curvature"][:, i] * 10.0,
+                    proj["in_conflict"][:, i].float(),
+                    curv_4m[:, i] * 10.0,
+                    curv_10m[:, i] * 10.0,
+                    curv_18m[:, i] * 10.0,
+                ],
+                dim=-1,
+            )
+
+            # Nearest-K V2V neighbors in ego-local coordinate frame
+            neighbor_feats = torch.zeros((self.num_envs, k, 8), device=self.device, dtype=torch.float32)
+            if self._num_cars > 1:
+                dx_w = self._x - self._x[:, i : i + 1]
+                dy_w = self._y - self._y[:, i : i + 1]
+                dist = torch.sqrt(dx_w * dx_w + dy_w * dy_w + 1e-8)
+
+                invalid = self.finished | (dist > v2v_r)
+                invalid[:, i] = True
+                sort_dist = dist.masked_fill(invalid, 1e6)
+
+                n_take = min(k, self._num_cars - 1)
+                top_dists, top_idx = torch.topk(sort_dist, k=n_take, dim=1, largest=False)
+                valid_mask = (top_dists < v2v_r).float()
+
+                c_i = torch.cos(self._yaw[:, i]).unsqueeze(-1)
+                s_i = torch.sin(self._yaw[:, i]).unsqueeze(-1)
+
+                nx = torch.gather(dx_w, 1, top_idx)
+                ny = torch.gather(dy_w, 1, top_idx)
+                dvx_w = torch.gather(self._vx_w, 1, top_idx) - self._vx_w[:, i : i + 1]
+                dvy_w = torch.gather(self._vy_w, 1, top_idx) - self._vy_w[:, i : i + 1]
+                dyaw = wrap_angle(torch.gather(self._yaw, 1, top_idx) - self._yaw[:, i : i + 1])
+                nd_conf = torch.gather(proj["dist_to_conflict"], 1, top_idx)
+
+                dx_ego = c_i * nx + s_i * ny
+                dy_ego = -s_i * nx + c_i * ny
+                dvx_ego = c_i * dvx_w + s_i * dvy_w
+                dvy_ego = -s_i * dvx_w + c_i * dvy_w
+
+                packed = torch.stack(
+                    [
+                        valid_mask,
+                        (dx_ego / v2v_r) * valid_mask,
+                        (dy_ego / v2v_r) * valid_mask,
+                        (dvx_ego / 15.0) * valid_mask,
+                        (dvy_ego / 15.0) * valid_mask,
+                        torch.sin(dyaw) * valid_mask,
+                        torch.cos(dyaw) * valid_mask,
+                        torch.clamp(nd_conf / 45.0, -1.0, 1.0) * valid_mask,
+                    ],
+                    dim=-1,
+                )
+                neighbor_feats[:, :n_take, :] = packed
+
+            obs_dict[name] = torch.cat(
+                [ego, maneuver_oh[:, i, :], self._lidar_norm[:, i, :], neighbor_feats.reshape(self.num_envs, -1)],
+                dim=-1,
+            )
+        self.extras["log"] = {f"Episode/{k}": v for k, v in self._ema_metrics.items()}
+        return obs_dict
+
+    def _get_states(self) -> torch.Tensor:
+        """Centralized global state for the MAPPO critic (13 dims per car)."""
+        proj = self._proj
+        per_car = torch.stack(
+            [
+                self._x / 50.0,
+                self._y / 50.0,
+                torch.cos(self._yaw),
+                torch.sin(self._yaw),
+                self._v_long / self.cfg.max_speed_mps,
+                self._accel_long / 5.0,
+                torch.clamp(proj["cross_track_err"] / 3.5, -2.0, 2.0),
+                torch.sin(proj["heading_err"]),
+                torch.cos(proj["heading_err"]),
+                torch.clamp(proj["dist_to_conflict"] / 45.0, -1.0, 1.0),
+                torch.clamp(proj["dist_to_goal"] / 90.0, 0.0, 1.2),
+                self.maneuver_ids.float() / 2.0,
+                self.finished.float(),
+            ],
+            dim=-1,
+        )
+        return per_car.reshape(self.num_envs, -1)
+
+    def _get_rewards(self) -> dict[str, torch.Tensor]:
+        proj = self._proj
+        progress_delta = torch.clamp(proj["progress_s"] - self.prev_progress, -1.0, 2.0)
+
+        active = (~self.finished).float()
+        near_miss = torch.clamp(self.cfg.safe_clearance_m - self._min_clearance, min=0.0) / self.cfg.safe_clearance_m
+        stalled = ((self._v_long < 0.8) & (self._min_clearance > 10.0) & (~self.finished)).float()
+        steer_rate = torch.abs(self.cmd_steer - self.prev_cmd_steer)
+
+        heading_align = torch.clamp(torch.cos(proj["heading_err"]), min=0.0)
+        speed_gate = torch.clamp(self._v_long / 4.0, 0.0, 1.0)
+        lane_track = (
+            speed_gate
+            * torch.exp(-((proj["cross_track_err"] / 0.8) ** 2))
+            * torch.exp(-((proj["heading_err"] / 0.45) ** 2))
+        )
+
+        curv_ahead = torch.maximum(
+            torch.abs(proj["path_curvature"]),
+            torch.maximum(
+                torch.abs(self.road.curvature_at(proj["progress_s"] + 6.0, self.maneuver_ids)),
+                torch.abs(self.road.curvature_at(proj["progress_s"] + 14.0, self.maneuver_ids)),
+            ),
+        )
+        excess_lat_accel = torch.clamp(
+            self._v_long * self._v_long * curv_ahead - self.cfg.max_comfort_lat_accel,
+            min=0.0,
+            max=8.0,
+        )
+
+        rew_dense = active * (
+            self.cfg.rew_progress * progress_delta * heading_align
+            + self.cfg.rew_lane_track * lane_track
+            + self.cfg.rew_cte_penalty * torch.abs(proj["cross_track_err"])
+            + self.cfg.rew_heading_penalty * torch.abs(proj["heading_err"])
+            + self.cfg.rew_lat_accel_penalty * excess_lat_accel
+            + self.cfg.rew_energy_penalty * torch.clamp(self.step_power_kw, min=0.0)
+            + self.cfg.rew_jerk_penalty * torch.clamp(torch.abs(self.ctrl_jerk), max=15.0)
+            + self.cfg.rew_steer_rate_penalty * steer_rate
+            + self.cfg.rew_time_penalty
+            + self.cfg.rew_stall_penalty * stalled
+            + self.cfg.rew_near_miss_penalty * near_miss
+        )
+        rew_events = (
+            self.cfg.rew_goal_bonus * self.just_finished.float()
+            + self.cfg.rew_collision_penalty * self._collided.float()
+            + self.cfg.rew_offroad_penalty * self._offroad.float()
+        )
+        total = rew_dense + rew_events
+
+        # Update step-to-step history buffers
+        self.prev_progress.copy_(proj["progress_s"])
+        self.prev_v_long.copy_(self._v_long)
+        self.prev_accel.copy_(self._accel_long)
+
+        return {name: total[:, i] for i, name in enumerate(self.agent_names)}
+
+    def _reset_idx(self, env_ids: Sequence[int] | None):
+        if env_ids is None:
+            env_ids = self.cars[0]._ALL_INDICES
+
+        env_ids_t = torch.as_tensor(env_ids, dtype=torch.long, device=self.device)
+        completed = self.ep_steps[env_ids_t] > 0
+        if torch.any(completed):
+            c_ids = env_ids_t[completed]
+            steps = self.ep_steps[c_ids].unsqueeze(-1).clamp(min=1.0)
+            batch = {
+                "success_rate": self.finished[c_ids].float().mean().item(),
+                "collision_rate": torch.any(self._collided[c_ids], dim=1).float().mean().item(),
+                "offroad_rate": torch.any(self._offroad[c_ids], dim=1).float().mean().item(),
+                "mean_energy_wh": self.episode_energy_wh[c_ids].mean().item(),
+                "mean_cte_m": (self.ep_cte_sum[c_ids] / steps).mean().item(),
+                "mean_speed_mps": (self.ep_speed_sum[c_ids] / steps).mean().item(),
+            }
+            alpha = 1.0 if not self._ema_initialized else 0.1
+            for k, v in batch.items():
+                self._ema_metrics[k] = (1.0 - alpha) * self._ema_metrics[k] + alpha * v
+            self._ema_initialized = True
+            for m in range(3):
+                mask = self.maneuver_ids[c_ids] == m
+                self._man_done[m] += mask.sum()
+                self._man_succ[m] += (self.finished[c_ids] & mask).sum()
+            self._ep_report_count += int(len(c_ids))
+            report_every = 16 if self.num_envs <= 8 else 1500
+            if self._ep_report_count >= report_every:
+                rates = [
+                    (self._man_succ[m].item() / max(1, self._man_done[m].item())) * 100.0
+                    for m in range(3)
+                ]
+                print(
+                    f"\n[Metrics] Straight={rates[0]:5.1f}% | Right={rates[1]:5.1f}% | Left={rates[2]:5.1f}% | "
+                    f"Coll={self._ema_metrics['collision_rate']*100:4.1f}% | "
+                    f"Off={self._ema_metrics['offroad_rate']*100:4.1f}% | "
+                    f"E={self._ema_metrics['mean_energy_wh']:5.1f}Wh | "
+                    f"CTE={self._ema_metrics['mean_cte_m']:.2f}m"
+                )
+                self._man_done.zero_()
+                self._man_succ.zero_()
+                self._ep_report_count = 0
+        super()._reset_idx(env_ids)
+
+        n_reset = len(env_ids_t)
+        env_origins = self.scene.env_origins[env_ids_t]
+
+        # Assign distinct approaches (0..3) and randomized maneuvers (0=straight, 1=right, 2=left)
+        for i in range(self._num_cars):
+            self.approach_ids[env_ids_t, i] = i % 4
+        self.maneuver_ids[env_ids_t] = torch.randint(0, 3, (n_reset, self._num_cars), device=self.device)
+
+        lo_off, hi_off = self.cfg.spawn_offset_range
+        s_offsets = torch.empty((n_reset, self._num_cars), device=self.device).uniform_(lo_off, hi_off)
+        # Stagger second wave cleanly if num_agents > 4
+        for i in range(self._num_cars):
+            if i >= 4:
+                s_offsets[:, i] -= 14.0
+
+        lo_v, hi_v = self.cfg.init_speed_range
+        init_speeds = torch.empty((n_reset, self._num_cars), device=self.device).uniform_(lo_v, hi_v)
+
+        spawn_x, spawn_y, spawn_yaw = self.road.get_spawn_pose(self.approach_ids[env_ids_t], s_offsets)
+        zeros = torch.zeros(n_reset, device=self.device)
+
+        for i, car in enumerate(self.cars):
+            root_pose = car.data.default_root_pose.torch[env_ids_t].clone()
+            root_pose[:, 0] = env_origins[:, 0] + spawn_x[:, i]
+            root_pose[:, 1] = env_origins[:, 1] + spawn_y[:, i]
+            root_pose[:, 2] = env_origins[:, 2] + self.cfg.chassis_z
+            root_pose[:, 3:7] = quat_from_euler_xyz(zeros, zeros, spawn_yaw[:, i])
+
+            root_vel = torch.zeros((n_reset, 6), device=self.device)
+            root_vel[:, 0] = init_speeds[:, i] * torch.cos(spawn_yaw[:, i])
+            root_vel[:, 1] = init_speeds[:, i] * torch.sin(spawn_yaw[:, i])
+
+            joint_pos = car.data.default_joint_pos.torch[env_ids_t].clone()
+            joint_vel = torch.zeros_like(joint_pos)
+            joint_vel[:, self._wheel_ids] = (init_speeds[:, i] / self.cfg.wheel_radius).unsqueeze(-1)
+
+            car.write_root_pose_to_sim_index(root_pose=root_pose, env_ids=env_ids)
+            car.write_root_velocity_to_sim_index(root_velocity=root_vel, env_ids=env_ids)
+            car.write_joint_position_to_sim_index(position=joint_pos, env_ids=env_ids)
+            car.write_joint_velocity_to_sim_index(velocity=joint_vel, env_ids=env_ids)
+
+        self.target_speed[env_ids_t] = init_speeds
+        self.cmd_steer[env_ids_t] = 0.0
+        self.prev_cmd_steer[env_ids_t] = 0.0
+        self.cmd_accel[env_ids_t] = 0.0
+        self.prev_cmd_accel[env_ids_t] = 0.0
+        self.ctrl_jerk[env_ids_t] = 0.0
+        self.prev_v_long[env_ids_t] = init_speeds
+        self.prev_accel[env_ids_t] = 0.0
+        self.finished[env_ids_t] = False
+        self.just_finished[env_ids_t] = False
+        self.episode_energy_wh[env_ids_t] = 0.0
+
+        # Sync cached state and route projections immediately for post-reset observations
+        self._x[env_ids_t] = spawn_x
+        self._y[env_ids_t] = spawn_y
+        self._yaw[env_ids_t] = spawn_yaw
+        self._vx_w[env_ids_t] = init_speeds * torch.cos(spawn_yaw)
+        self._vy_w[env_ids_t] = init_speeds * torch.sin(spawn_yaw)
+        self._v_long[env_ids_t] = init_speeds
+        self._v_lat[env_ids_t] = 0.0
+        self._yaw_rate[env_ids_t] = 0.0
+        self._accel_long[env_ids_t] = 0.0
+        self.step_jerk[env_ids_t] = 0.0
+        self.step_power_kw[env_ids_t] = 0.0
+        self._min_clearance[env_ids_t] = 999.0
+        self._collided[env_ids_t] = False
+        self._offroad[env_ids_t] = False
+
+        self._proj = self.road.project(self._x, self._y, self._yaw, self.approach_ids, self.maneuver_ids)
+        self.prev_progress[env_ids_t] = self._proj["progress_s"][env_ids_t]
+        self.ep_cte_sum[env_ids_t] = 0.0
+        self.ep_speed_sum[env_ids_t] = 0.0
+        self.ep_steps[env_ids_t] = 0.0
+        self._lidar_norm = self.lidar.scan(self._x, self._y, self._yaw, self.finished)
