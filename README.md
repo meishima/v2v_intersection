@@ -36,9 +36,32 @@ uv run isaaclab train --rl_library skrl --algorithm MAPPO \
 # Curves: see Episode/all_cross_rate and Episode/collision_rate
 uv run tensorboard --logdir logs/skrl
 
-# Success, collision and energy numbers; const:<throttle> adds a constant-throttle baseline
-uv run python scripts/evaluate.py --checkpoint logs/skrl/v2v_intersection_mappo/<RUN>/checkpoints/best_agent.pt const:1.0
+# Success, collisions, waiting time, travel time and energy
+uv run python scripts/evaluate.py --checkpoint logs/skrl/v2v_intersection_mappo/<RUN>/checkpoints/agent_<STEP>.pt
 ```
+
+`best_agent.pt` is the checkpoint with the highest reward, which is not always the one with the fewest crashes. Compare a
+few checkpoints of a run, then confirm the chosen one with a different `--seed`.
+
+## Compare with a traffic light
+
+```bash
+uv run python scripts/evaluate.py --seed 2001 2002 --checkpoint light:40 light:60 split:80 <CHECKPOINT> --output results.json
+```
+
+`light:<cycle>` is a fixed-time traffic light that serves opposite roads together, `split:<cycle>` serves one road at a
+time; the cycle length is in seconds. Both use 3 s of yellow and 2 s of red for everyone between phases. All controllers
+get identical episodes, and the comparison only uses episodes that both sides completed. Each seed adds 512 episodes
+(`--num_envs`), and all seeds are pooled. `results/traffic_light_benchmark.json` holds the results of the best 4-car model.
+
+- **Drivers at the light** follow the Intelligent Driver Model with the default acceleration and braking of the SUMO
+  traffic simulator (2.6 and 4.5 m/s²). They do not accelerate toward a red light, and left-turners wait for a gap in
+  oncoming traffic. Physics, steering and corner speeds are the same as for the learned policy.
+- **Waiting** is time spent below 0.5 m/s.
+- **Energy** is net battery energy up to the goal, plus the energy to get back to 50 km/h. Without that addition, a car
+  that leaves slowly would look more efficient than it is.
+- **Limits:** one car per road, so there are no queues, and cars start 28 to 38 m before the stop line at 4.5 to 8 m/s.
+  Most of the energy is then spent on speeding up, which no controller can avoid.
 
 `logs/` is ignored by git, so back up important checkpoints separately.
 
@@ -51,6 +74,7 @@ task; check out the matching commit to use them.
 - `src/v2v_intersection/tasks/intersection_marl_direct`
   - `env.py`, `env_cfg.py`: environment, rewards and settings
   - `road_network.py`: routes; `collision.py`: car-to-car clearance; `lidar.py`: ray casting
+  - `traffic_light.py`: traffic light and rule-based drivers for the comparison
   - `eco_metrics.py`: EV battery power (VT-CPEM) and vehicle specific power
   - `agents/skrl_mappo_cfg.yaml`: MAPPO hyperparameters
 - `scripts/evaluate.py`: evaluation; `scripts/test_ackermann_controller.py`: steering check;

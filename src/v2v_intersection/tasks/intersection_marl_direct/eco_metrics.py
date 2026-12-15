@@ -56,6 +56,14 @@ def compute_vt_cpem_power_kw(
     return p_batt_w * 1e-3  # [kW]
 
 
+def speed_change_energy_wh(
+    from_mps: torch.Tensor, to_mps: float, cfg: EcoModelCfg = EcoModelCfg()
+) -> torch.Tensor:
+    """Battery energy [Wh] needed to speed up, counting only the kinetic energy and drivetrain losses."""
+    eta_total = cfg.eta_driveline * cfg.eta_motor * cfg.eta_battery
+    return 0.5 * cfg.mass_kg * (to_mps**2 - from_mps**2) / eta_total / 3600.0
+
+
 def compute_vsp_kw_per_ton(speed_mps: torch.Tensor, accel_mps2: torch.Tensor) -> torch.Tensor:
     """Compute EPA MOVES Vehicle Specific Power [kW/ton] for ICE emissions benchmarking."""
     v = torch.clamp(speed_mps, min=0.0)

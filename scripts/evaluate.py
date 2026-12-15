@@ -1,10 +1,15 @@
-"""Measure crossing, collision and energy rates of trained checkpoints or constant-throttle baselines.
+"""Measure trained checkpoints and baselines on identical episodes, and compare them with a traffic light.
 
 Examples:
-    python scripts/evaluate.py --checkpoint logs/skrl/v2v_intersection_mappo/<RUN>/checkpoints/best_agent.pt
-    python scripts/evaluate.py --checkpoint const:0.0 const:1.0 --output results.json
+    python scripts/evaluate.py --checkpoint logs/skrl/v2v_intersection_mappo/<RUN>/checkpoints/agent_<STEP>.pt
+    python scripts/evaluate.py --checkpoint light:60 <CHECKPOINT> --output results.json
 
-Counts exactly one episode per environment, so short failed episodes are not over-represented.
+Besides checkpoint paths, --checkpoint accepts:
+    light:<cycle>   fixed-time traffic light, opposite roads green together, cycle length in seconds
+    split:<cycle>   fixed-time traffic light, one road green at a time
+    const:<value>   constant throttle between -1 and 1
+
+Counts exactly one episode per environment and seed, so short failed episodes are not over-represented.
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ import argparse
 import contextlib
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import gymnasium as gym
@@ -25,32 +31,34 @@ from isaaclab_rl.entrypoints.common import close_env
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
 import v2v_intersection.tasks  # noqa: F401
+from v2v_intersection.tasks.intersection_marl_direct.eco_metrics import speed_change_energy_wh
+from v2v_intersection.tasks.intersection_marl_direct.traffic_light import SignalPlan, TrafficLightController
+
+WAITING_SPEED_MPS = 0.5  # slower cars count as waiting
+
+Controller = Callable[[dict[str, torch.Tensor]], dict[str, torch.Tensor]]
 
 
-class Policy:
+class LearnedPolicy:
     """Deterministic (mean-action) actors rebuilt from a skrl MAPPO checkpoint."""
 
-    def __init__(self, source: str, env):
-        self.constant = float(source.removeprefix("const:")) if source.startswith("const:") else None
+    def __init__(self, path: str, env):
         self.actors = {}
-        if self.constant is not None:
-            return
-        checkpoint = torch.load(source, map_location=env.device, weights_only=True)
+        checkpoint = torch.load(path, map_location=env.device, weights_only=True)
         for name in env.agent_names:
             weights = checkpoint[name]["policy"]
             layers = [(weights[f"net_container.{i}.weight"], weights[f"net_container.{i}.bias"]) for i in (0, 2, 4)]
             expected = (env.cfg.observation_spaces[name], env.cfg.action_spaces[name])
             found = (layers[0][0].shape[1], layers[-1][0].shape[0])
             if found != expected:
-                raise SystemExit(f"{source}: (observation, action) sizes {found} do not match the task's {expected}")
+                raise SystemExit(f"{path}: (observation, action) sizes {found} do not match the task's {expected}")
             scaler = checkpoint[name]["observation_preprocessor"]
             self.actors[name] = (layers, scaler["running_mean"].float(), scaler["running_variance"].float())
 
-    def __call__(self, name: str, obs: torch.Tensor, action_dim: int) -> torch.Tensor:
-        if self.constant is not None:
-            action = torch.zeros((obs.shape[0], action_dim), device=obs.device)
-            action[:, 0] = self.constant
-            return action
+    def __call__(self, obs: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        return {name: self._act(name, obs[name]) for name in self.actors}
+
+    def _act(self, name: str, obs: torch.Tensor) -> torch.Tensor:
         layers, mean, variance = self.actors[name]
         x = torch.clamp((obs - mean) / (variance.sqrt() + 1e-8), -5.0, 5.0)
         for i, (weight, bias) in enumerate(layers):
@@ -60,61 +68,129 @@ class Policy:
         return x
 
 
-def evaluate(env, policy: Policy, seed: int) -> dict[str, float]:
-    torch.manual_seed(seed)
-    n_e, n_a = env.num_envs, len(env.agent_names)
-    done = torch.zeros(n_e, dtype=torch.bool, device=env.device)
-    crossed = torch.zeros((n_e, n_a), dtype=torch.bool, device=env.device)
-    collided, offroad, timeout = done.clone(), done.clone(), done.clone()
-    energy = torch.zeros((n_e, n_a), device=env.device)
-    duration = torch.zeros(n_e, device=env.device)
+def constant_throttle(value: float, env) -> Controller:
+    actions = {n: torch.zeros((env.num_envs, env.cfg.action_spaces[n]), device=env.device) for n in env.agent_names}
+    for action in actions.values():
+        action[:, 0] = value
+    return lambda obs: actions
+
+
+def signal_plan(source: str) -> SignalPlan | None:
+    """Parse light:<cycle> or split:<cycle>; None for every other source."""
+    kind, _, cycle = source.partition(":")
+    if kind not in ("light", "split"):
+        return None
+    try:
+        return SignalPlan.from_cycle(float(cycle), split=kind == "split")
+    except ValueError as error:
+        raise SystemExit(f"{source}: {error}") from error
+
+
+def make_controller(source: str, env, seed: int) -> Controller:
+    plan = signal_plan(source)
+    if plan is not None:
+        return TrafficLightController(env, plan, seed)
+    if source.startswith("const:"):
+        return constant_throttle(float(source.removeprefix("const:")), env)
+    return LearnedPolicy(source, env)
+
+
+def evaluate(env, controller: Controller, seed: int) -> dict[str, torch.Tensor]:
+    """Run one episode per environment; return results per episode (E,) and per car (E, A)."""
+    n_e, n_a, dt = env.num_envs, len(env.agent_names), env.dt_ctrl
+
+    def zeros(*shape: int, dtype: torch.dtype = torch.float32) -> torch.Tensor:
+        return torch.zeros(shape, dtype=dtype, device=env.device)
+
+    raw = {key: zeros(n_e, dtype=torch.bool) for key in ("done", "collided", "offroad", "timeout")}
+    raw["crossed"] = zeros(n_e, n_a, dtype=torch.bool)
+    raw.update({key: zeros(n_e, n_a) for key in ("travel_s", "wait_s", "energy_wh", "jerk")})
     original = env._get_dones
 
     def record():
         # Runs before the environment auto-resets, so the final state is still available
         terminated, time_outs = original()
         term, out = terminated[env.agent_names[0]], time_outs[env.agent_names[0]]
-        new = (term | out) & ~done
-        crossed[new] = env.finished[new]
-        collided[new] = env._collided[new].any(dim=1)
-        offroad[new] = env._offroad[new].any(dim=1)
-        timeout[new] = (out & ~term)[new]
-        energy[new] = env.episode_energy_wh[new]
-        duration[new] = env.ep_steps[new] * env.dt_ctrl
-        done.logical_or_(new)
+        # Cars still on their way, including those that arrive in this step
+        driving = (~env.finished | env.just_finished) & ~raw["done"].unsqueeze(1)
+        raw["travel_s"] += dt * driving
+        raw["wait_s"] += dt * (driving & (env._v_long.abs() < WAITING_SPEED_MPS))
+        raw["jerk"] += dt * driving * env.step_jerk.abs()
+        # Cars leave at different speeds, so charge everyone for getting back to the speed limit
+        energy = env.episode_energy_wh + speed_change_energy_wh(env._v_long, env.cfg.max_speed_mps, env.eco_cfg)
+        raw["energy_wh"] = torch.where(driving & env.just_finished, energy, raw["energy_wh"])
+
+        new = (term | out) & ~raw["done"]
+        raw["crossed"][new] = env.finished[new]
+        raw["collided"][new] = env._collided[new].any(dim=1)
+        raw["offroad"][new] = env._offroad[new].any(dim=1)
+        raw["timeout"][new] = (out & ~term)[new]
+        raw["done"] |= new
         return terminated, time_outs
 
     env._get_dones = record
     try:
         with torch.inference_mode():
+            torch.manual_seed(seed)
             obs, _ = env.reset()
+            raw["start"] = torch.cat([env.maneuver_ids, env._proj["progress_s"], env._v_long], dim=1)
             for _ in range(env.max_episode_length + 5):
-                obs, *_ = env.step({n: policy(n, obs[n], env.cfg.action_spaces[n]) for n in env.agent_names})
-                if done.all():
+                obs, *_ = env.step(controller(obs))
+                if raw["done"].all():
                     break
     finally:
         env._get_dones = original
 
-    success = crossed.all(dim=1) & ~collided
+    raw["jerk"] /= raw["travel_s"].clamp(min=dt)
+    raw["success"] = raw["crossed"].all(dim=1) & ~raw["collided"]
+    return {key: value.cpu() for key, value in raw.items()}
+
+
+def summarize(raw: dict[str, torch.Tensor]) -> dict[str, float | None]:
+    success = raw["success"]
+
+    def mean(values: torch.Tensor) -> float | None:
+        # Failed episodes end early, so the averages below only cover successful ones
+        return values[success].float().mean().item() if success.any() else None
+
     return {
-        "episodes": int(done.sum()),
+        "episodes": int(raw["done"].sum()),
         "all_cross_rate": success.float().mean().item(),
-        "car_cross_rate": crossed.float().mean().item(),
-        "collision_rate": collided.float().mean().item(),
-        "offroad_rate": offroad.float().mean().item(),
-        "timeout_rate": timeout.float().mean().item(),
-        # Failed episodes end early, so time and energy are only meaningful for successful ones
-        "success_duration_s": duration[success].mean().item() if success.any() else None,
-        "success_energy_wh_per_car": energy[success].mean().item() if success.any() else None,
+        "car_cross_rate": raw["crossed"].float().mean().item(),
+        "collision_rate": raw["collided"].float().mean().item(),
+        "offroad_rate": raw["offroad"].float().mean().item(),
+        "timeout_rate": raw["timeout"].float().mean().item(),
+        "cars_that_stop_rate": mean(raw["wait_s"] > 0.0),
+        "waiting_s_per_car": mean(raw["wait_s"]),
+        "travel_s_per_car": mean(raw["travel_s"]),
+        "energy_wh_per_car": mean(raw["energy_wh"]),
+        "mean_abs_jerk_mps3": mean(raw["jerk"]),
     }
+
+
+def compare(raw: dict[str, torch.Tensor], reference: dict[str, torch.Tensor], samples: int = 2000) -> dict:
+    """Relative change versus the reference on the episodes both completed, with 95% bootstrap intervals."""
+    if not torch.allclose(raw["start"], reference["start"], atol=1e-4):
+        raise RuntimeError("The compared runs did not start from identical episodes")
+    both = raw["success"] & reference["success"]
+    result: dict = {"episodes": int(both.sum())}
+    if not both.any():
+        return result
+    pick = torch.randint(result["episodes"], (samples, result["episodes"]), generator=torch.Generator().manual_seed(0))
+    for key in ("wait_s", "travel_s", "energy_wh"):
+        ours, theirs = raw[key][both].mean(dim=1), reference[key][both].mean(dim=1)
+        change = ours[pick].mean(dim=1) / theirs[pick].mean(dim=1) - 1.0
+        low, high = torch.quantile(change, torch.tensor([0.025, 0.975])).tolist()
+        result[key] = {"change": (ours.mean() / theirs.mean() - 1.0).item(), "low": low, "high": high}
+    return result
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--task", default="V2vIntersection-FourCar-Direct")
-    parser.add_argument("--checkpoint", nargs="+", required=True, help="checkpoint paths and/or const:<throttle>")
-    parser.add_argument("--num_envs", type=int, default=512, help="number of evaluated episodes")
-    parser.add_argument("--seed", type=int, default=123)
+    parser.add_argument("--checkpoint", nargs="+", required=True, help="checkpoint paths and/or baselines, see above")
+    parser.add_argument("--num_envs", type=int, default=512, help="number of evaluated episodes per seed")
+    parser.add_argument("--seed", type=int, nargs="+", default=[123], help="one or more seeds; results are pooled")
     parser.add_argument("--output", type=Path, help="optional JSON file for the results")
     add_launcher_args(parser)
     parser.set_defaults(device=None)
@@ -123,22 +199,38 @@ def main() -> None:
 
     env_cfg, _ = resolve_task_config(args.task, "")
     env_cfg.scene.num_envs = args.num_envs
-    env_cfg.seed = args.seed
+    env_cfg.seed = args.seed[0]
     if args.device is not None:
         env_cfg.sim.device = args.device
+    plans = {source: plan for source in args.checkpoint if (plan := signal_plan(source)) is not None}
+    for plan in plans.values():
+        # Leave enough time for a car that arrives just after its green ended
+        env_cfg.episode_length_s = max(env_cfg.episode_length_s, plan.cycle_s + 30.0)
 
-    results = {}
+    raw = {}
+    output: dict = {"seeds": args.seed, "episodes_per_seed": args.num_envs, "results": {}, "comparisons": []}
     with launch_simulation(env_cfg, args), contextlib.ExitStack() as cleanup:
         env = gym.make(args.task, cfg=env_cfg)
         cleanup.callback(lambda: close_env(env))
         for source in args.checkpoint:
-            results[source] = evaluate(env.unwrapped, Policy(source, env.unwrapped), args.seed)
+            runs = [evaluate(env.unwrapped, make_controller(source, env.unwrapped, s), s) for s in args.seed]
+            raw[source] = {key: torch.cat([run[key] for run in runs]) for key in runs[0]}
+            output["results"][source] = summarize(raw[source])
             print(f"\n{source}")
-            for key, value in results[source].items():
+            for key, value in output["results"][source].items():
                 is_rate = key.endswith("_rate")
                 print(f"  {key:26s} {'n/a' if value is None else f'{value:.1%}' if is_rate else f'{value:.4g}'}")
+
+        for reference in plans:
+            for source in (s for s in raw if s not in plans):
+                result = compare(raw[source], raw[reference])
+                output["comparisons"].append({"source": source, "reference": reference, **result})
+                print(f"\n{source}\n  versus {reference}, on the {result['episodes']} episodes both completed")
+                for key in (k for k in result if k != "episodes"):
+                    c = result[key]
+                    print(f"  {key:26s} {c['change']:+.1%} (95% interval {c['low']:+.1%} to {c['high']:+.1%})")
         if args.output:
-            args.output.write_text(json.dumps(results, indent=2) + "\n")
+            args.output.write_text(json.dumps(output, indent=2) + "\n")
 
 
 if __name__ == "__main__":

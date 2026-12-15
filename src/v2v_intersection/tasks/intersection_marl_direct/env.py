@@ -330,8 +330,11 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self._accel_long = 0.35 * raw_accel + 0.65 * self.prev_accel
         self.step_jerk = (self._accel_long - self.prev_accel) / self.dt_ctrl
         self.step_power_kw = compute_vt_cpem_power_kw(self._v_long, self._accel_long, self.eco_cfg)
-        # Net battery energy: regenerative braking counts as recovered energy
-        self.episode_energy_wh += self.step_power_kw * (self.dt_ctrl / 3.6) * (~self.finished).float()
+        # Net battery energy: regenerative braking counts as recovered energy. Uses the real speed change
+        # of the step, because the smoothed acceleration above overstates the energy of jerky driving.
+        mean_speed = 0.5 * (self.prev_v_long + self._v_long)
+        power_kw = compute_vt_cpem_power_kw(mean_speed, raw_accel, self.eco_cfg)
+        self.episode_energy_wh += power_kw * (self.dt_ctrl / 3.6) * (~self.finished).float()
 
         # Analytical route projection
         self._proj = self.road.project(self._x, self._y, self._yaw, self.approach_ids, self.maneuver_ids)

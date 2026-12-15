@@ -1,0 +1,123 @@
+{
+  "seeds": [
+    2001,
+    2002
+  ],
+  "episodes_per_seed": 512,
+  "results": {
+    "light:40": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.526611328125,
+      "waiting_s_per_car": 5.853252410888672,
+      "travel_s_per_car": 17.53426170349121,
+      "energy_wh_per_car": 52.39405822753906,
+      "mean_abs_jerk_mps3": 1.3833256959915161
+    },
+    "light:60": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.51708984375,
+      "waiting_s_per_car": 8.237837791442871,
+      "travel_s_per_car": 19.802499771118164,
+      "energy_wh_per_car": 52.922760009765625,
+      "mean_abs_jerk_mps3": 1.3708102703094482
+    },
+    "split:80": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.751220703125,
+      "waiting_s_per_car": 22.80074119567871,
+      "travel_s_per_car": 35.28853225708008,
+      "energy_wh_per_car": 55.58335876464844,
+      "mean_abs_jerk_mps3": 0.8488718271255493
+    },
+    "logs/skrl/v2v_intersection_mappo/2026-12-15_22-10-49_mappo_torch/checkpoints/agent_19200.pt": {
+      "episodes": 1024,
+      "all_cross_rate": 0.9658203125,
+      "car_cross_rate": 0.9658203125,
+      "collision_rate": 0.0341796875,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.01643073745071888,
+      "waiting_s_per_car": 0.006812437903136015,
+      "travel_s_per_car": 9.211999893188477,
+      "energy_wh_per_car": 53.23488998413086,
+      "mean_abs_jerk_mps3": 2.8448543548583984
+    }
+  },
+  "comparisons": [
+    {
+      "source": "logs/skrl/v2v_intersection_mappo/2026-12-15_22-10-49_mappo_torch/checkpoints/agent_19200.pt",
+      "reference": "light:40",
+      "episodes": 989,
+      "wait_s": {
+        "change": -0.9988406300544739,
+        "low": -0.9991148114204407,
+        "high": -0.9985311031341553
+      },
+      "travel_s": {
+        "change": -0.47536957263946533,
+        "low": -0.48096123337745667,
+        "high": -0.4694856107234955
+      },
+      "energy_wh": {
+        "change": 0.015932321548461914,
+        "low": 0.013001739978790283,
+        "high": 0.018915558233857155
+      }
+    },
+    {
+      "source": "logs/skrl/v2v_intersection_mappo/2026-12-15_22-10-49_mappo_torch/checkpoints/agent_19200.pt",
+      "reference": "light:60",
+      "episodes": 989,
+      "wait_s": {
+        "change": -0.9991770386695862,
+        "low": -0.9993807673454285,
+        "high": -0.9989526867866516
+      },
+      "travel_s": {
+        "change": -0.5358452796936035,
+        "low": -0.5423816442489624,
+        "high": -0.5289745926856995
+      },
+      "energy_wh": {
+        "change": 0.005580902099609375,
+        "low": 0.0027691065333783627,
+        "high": 0.00864829309284687
+      }
+    },
+    {
+      "source": "logs/skrl/v2v_intersection_mappo/2026-12-15_22-10-49_mappo_torch/checkpoints/agent_19200.pt",
+      "reference": "split:80",
+      "episodes": 989,
+      "wait_s": {
+        "change": -0.9997007250785828,
+        "low": -0.9997713565826416,
+        "high": -0.9996213316917419
+      },
+      "travel_s": {
+        "change": -0.7386730313301086,
+        "low": -0.740985631942749,
+        "high": -0.7363167405128479
+      },
+      "energy_wh": {
+        "change": -0.042352259159088135,
+        "low": -0.0452236607670784,
+        "high": -0.039444636553525925
+      }
+    }
+  ]
+}
