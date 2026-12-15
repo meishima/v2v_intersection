@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -11,6 +10,7 @@ import torch
 from isaaclab.envs import DirectMARLEnv
 from isaaclab.utils.math import euler_xyz_from_quat, quat_from_euler_xyz
 
+from .collision import pairwise_obb_clearance
 from .eco_metrics import EcoModelCfg, compute_vt_cpem_power_kw
 from .lidar import VectorizedLidar2D
 from .road_network import IntersectionRoadNetwork, RoadGeometryCfg, wrap_angle
@@ -53,6 +53,10 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self.cars = [self.scene[name] for name in self.agent_names]
         self.road = IntersectionRoadNetwork(RoadGeometryCfg(), device=self.device)
         self.eco_cfg = EcoModelCfg()
+        # Turn radius per maneuver (straight, right, left)
+        self._turn_radius = torch.tensor(
+            [1.0e6, self.road.cfg.right_radius, self.road.cfg.left_radius], device=self.device
+        )
 
         self.lidar = VectorizedLidar2D(
             num_rays=self.cfg.num_lidar_rays,
@@ -88,7 +92,8 @@ class IntersectionMarlEnv(DirectMARLEnv):
 
         # Running EMA metrics logged every step for reliable TensorBoard curves
         self._ema_metrics = {
-            "success_rate": 0.0,
+            "success_rate": 0.0,        # share of individual cars that cross
+            "all_cross_rate": 0.0,      # share of episodes where every car crosses
             "collision_rate": 0.0,
             "offroad_rate": 0.0,
             "mean_energy_wh": 0.0,
@@ -114,6 +119,7 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self.ep_cte_sum = torch.zeros((n_e, n_a), device=self.device)
         self.ep_speed_sum = torch.zeros((n_e, n_a), device=self.device)
         self.ep_steps = torch.zeros(n_e, device=self.device)
+        self.ep_active_steps = torch.zeros((n_e, n_a), device=self.device)
 
         # Cached kinematics updated each step
         self._x = torch.zeros((n_e, n_a), device=self.device)
@@ -129,9 +135,6 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self._collided = torch.zeros((n_e, n_a), dtype=torch.bool, device=self.device)
         self._offroad = torch.zeros((n_e, n_a), dtype=torch.bool, device=self.device)
         self._proj: dict[str, torch.Tensor] = {}
-
-        # 3-circle longitudinal offsets along chassis [m]
-        self._circle_offsets = torch.tensor([-1.1, 0.0, 1.1], device=self.device, dtype=torch.float32)
 
     # ------------------------------------------------------------------
     # Control: Ackermann steering + differential wheel velocities
@@ -168,8 +171,20 @@ class IntersectionMarlEnv(DirectMARLEnv):
                 min=0.0,
                 max=self.cfg.max_speed_mps,
             )
+            if self.cfg.use_stanley_steering:
+                self.target_speed[:, i] = torch.minimum(self.target_speed[:, i], self._corner_speed_limit(i))
             self.cmd_steer[:, i] = torch.where(self.finished[:, i], torch.zeros_like(s_norm), s_norm)
         self.ctrl_jerk = (self.cmd_accel - self.prev_cmd_accel) / self.dt_ctrl
+
+    def _corner_speed_limit(self, i: int) -> torch.Tensor:
+        """Highest speed [m/s] from which car i can still brake to a safe turning speed."""
+        proj = self._proj
+        radius = self._turn_radius[self.maneuver_ids[:, i]]
+        v_turn_sq = self.cfg.corner_lat_accel * radius
+        dist = torch.clamp(proj["dist_to_conflict"][:, i] - self.cfg.corner_brake_margin_m, min=0.0)
+        limit = torch.sqrt(v_turn_sq + 2.0 * self.cfg.corner_brake_decel * dist)
+        past_turn = (proj["dist_to_conflict"][:, i] < 0.0) & (~proj["in_conflict"][:, i])
+        return torch.where(past_turn, torch.full_like(limit, self.cfg.max_speed_mps), limit)
 
     def _apply_action(self) -> None:
         l_wb = self.cfg.wheelbase
@@ -207,7 +222,7 @@ class IntersectionMarlEnv(DirectMARLEnv):
             car.set_joint_velocity_target_index(target=wheel_targets, joint_ids=self._wheel_ids)
 
     # ------------------------------------------------------------------
-    # State Extraction, Route Projection & 3-Circle Collision Check
+    # State Extraction, Route Projection & Collision Check
     # ------------------------------------------------------------------
     def _update_state_cache(self) -> None:
         env_origins = self.scene.env_origins[:, :2]
@@ -237,7 +252,8 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self._accel_long = 0.35 * raw_accel + 0.65 * self.prev_accel
         self.step_jerk = (self._accel_long - self.prev_accel) / self.dt_ctrl
         self.step_power_kw = compute_vt_cpem_power_kw(self._v_long, self._accel_long, self.eco_cfg)
-        self.episode_energy_wh += torch.clamp(self.step_power_kw, min=0.0) * (self.dt_ctrl / 3.6)
+        # Net battery energy: regenerative braking counts as recovered energy
+        self.episode_energy_wh += self.step_power_kw * (self.dt_ctrl / 3.6) * (~self.finished).float()
 
         # Analytical route projection
         self._proj = self.road.project(self._x, self._y, self._yaw, self.approach_ids, self.maneuver_ids)
@@ -247,22 +263,13 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self.just_finished = newly_done
         self.finished = self.finished | newly_done
 
-        # Vectorized 3-circle vehicle-to-vehicle clearance & collision detection
+        # Vehicle-to-vehicle clearance & collision detection on exact car rectangles
         self._min_clearance.fill_(999.0)
         self._collided.fill_(False)
         if self._num_cars > 1:
-            # Circle centers: (E, A, 3, 2)
-            c = torch.cos(self._yaw).unsqueeze(-1)
-            s = torch.sin(self._yaw).unsqueeze(-1)
-            offs = self._circle_offsets.view(1, 1, 3)
-            cx = self._x.unsqueeze(-1) + c * offs
-            cy = self._y.unsqueeze(-1) + s * offs
-            centers = torch.stack([cx, cy], dim=-1)
-
-            # Pairwise distances between agent i's circles and agent j's circles: (E, A, A, 3, 3)
-            diff = centers.unsqueeze(2).unsqueeze(4) - centers.unsqueeze(1).unsqueeze(3)
-            dists = torch.linalg.norm(diff, dim=-1).amin(dim=(-1, -2))  # (E, A, A)
-            clearance = dists - 2.0 * self.cfg.collision_circle_radius
+            clearance = pairwise_obb_clearance(
+                self._x, self._y, self._yaw, self.cfg.car_half_length, self.cfg.car_half_width
+            )
 
             # Ignore self-pairs and already-finished vehicles
             eye = torch.eye(self._num_cars, dtype=torch.bool, device=self.device).unsqueeze(0)
@@ -270,12 +277,13 @@ class IntersectionMarlEnv(DirectMARLEnv):
             clearance = clearance.masked_fill(eye | inactive, 999.0)
 
             self._min_clearance = clearance.amin(dim=-1)
-            self._collided = (~self.finished) & (self._min_clearance < 0.0)
+            self._collided = (~self.finished) & (self._min_clearance < self.cfg.collision_margin_m)
 
         self._lidar_norm = self.lidar.scan(self._x, self._y, self._yaw, self.finished)
         self.ep_cte_sum += torch.abs(self._proj["cross_track_err"]) * (~self.finished).float()
         self.ep_speed_sum += self._v_long * (~self.finished).float()
         self.ep_steps += 1.0
+        self.ep_active_steps += (~self.finished).float()
 
     # ------------------------------------------------------------------
     # RL Interface: Dones, Observations, Global State, Rewards, Resets
@@ -328,6 +336,7 @@ class IntersectionMarlEnv(DirectMARLEnv):
             )
 
             # Nearest-K V2V neighbors in ego-local coordinate frame
+            neighbor_intent = torch.zeros((self.num_envs, k, 3), device=self.device, dtype=torch.float32)
             neighbor_feats = torch.zeros((self.num_envs, k, 8), device=self.device, dtype=torch.float32)
             if self._num_cars > 1:
                 dx_w = self._x - self._x[:, i : i + 1]
@@ -371,13 +380,18 @@ class IntersectionMarlEnv(DirectMARLEnv):
                     dim=-1,
                 )
                 neighbor_feats[:, :n_take, :] = packed
+                intent = maneuver_oh[torch.arange(self.num_envs, device=self.device).unsqueeze(-1), top_idx]
+                neighbor_intent[:, :n_take, :] = intent * valid_mask.unsqueeze(-1)
 
-            obs_dict[name] = torch.cat(
-                [ego, maneuver_oh[:, i, :], self._lidar_norm[:, i, :], neighbor_feats.reshape(self.num_envs, -1)],
-                dim=-1,
-            )
+            parts = [ego, maneuver_oh[:, i, :], self._lidar_norm[:, i, :], neighbor_feats.reshape(self.num_envs, -1)]
+            if self.cfg.v2v_share_intent:
+                # Appended last so the first 66 entries match the single-car observation
+                parts.append(neighbor_intent.reshape(self.num_envs, -1))
+            obs_dict[name] = torch.cat(parts, dim=-1)
         # skrl only logs single-element tensors; plain floats are silently dropped
-        self.extras["log"] = {f"Episode/{k}": torch.tensor(v) for k, v in self._ema_metrics.items()}
+        self.extras["log"] = (
+            {f"Episode/{k}": torch.tensor(v) for k, v in self._ema_metrics.items()} if self._ema_initialized else {}
+        )
         return obs_dict
 
     def _get_states(self) -> torch.Tensor:
@@ -420,7 +434,8 @@ class IntersectionMarlEnv(DirectMARLEnv):
             * torch.exp(-((proj["heading_err"] / 0.45) ** 2))
         )
 
-        all_just_finished = (torch.all(self.finished, dim=1) & torch.any(self.just_finished, dim=1)).float().unsqueeze(-1)
+        all_just_finished = torch.all(self.finished, dim=1) & torch.any(self.just_finished, dim=1)
+        all_just_finished = all_just_finished.float().unsqueeze(-1)
         rew_events = (
             self.cfg.rew_goal_bonus * self.just_finished.float()
             + self.cfg.rew_team_finish_bonus * all_just_finished
@@ -471,16 +486,18 @@ class IntersectionMarlEnv(DirectMARLEnv):
         completed = self.ep_steps[env_ids_t] > 0
         if torch.any(completed):
             c_ids = env_ids_t[completed]
-            steps = self.ep_steps[c_ids].unsqueeze(-1).clamp(min=1.0)
+            steps = self.ep_active_steps[c_ids].clamp(min=1.0)
             batch = {
                 "success_rate": self.finished[c_ids].float().mean().item(),
+                "all_cross_rate": torch.all(self.finished[c_ids], dim=1).float().mean().item(),
                 "collision_rate": torch.any(self._collided[c_ids], dim=1).float().mean().item(),
                 "offroad_rate": torch.any(self._offroad[c_ids], dim=1).float().mean().item(),
                 "mean_energy_wh": self.episode_energy_wh[c_ids].mean().item(),
                 "mean_cte_m": (self.ep_cte_sum[c_ids] / steps).mean().item(),
                 "mean_speed_mps": (self.ep_speed_sum[c_ids] / steps).mean().item(),
             }
-            alpha = 1.0 if not self._ema_initialized else 0.1
+            # Weight by finished episodes (~200-episode window) so small batches do not dominate
+            alpha = 1.0 if not self._ema_initialized else 1.0 - 0.995 ** len(c_ids)
             for k, v in batch.items():
                 self._ema_metrics[k] = (1.0 - alpha) * self._ema_metrics[k] + alpha * v
             self._ema_initialized = True
@@ -581,4 +598,5 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self.ep_cte_sum[env_ids_t] = 0.0
         self.ep_speed_sum[env_ids_t] = 0.0
         self.ep_steps[env_ids_t] = 0.0
+        self.ep_active_steps[env_ids_t] = 0.0
         self._lidar_norm = self.lidar.scan(self._x, self._y, self._yaw, self.finished)

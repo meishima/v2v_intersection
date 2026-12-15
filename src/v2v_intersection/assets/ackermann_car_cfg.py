@@ -15,7 +15,9 @@ ACKERMANN_CAR_USD = str(ASSET_DATA_DIR / "ackermann_car.usda")
 INTERSECTION_4WAY_USD = str(ASSET_DATA_DIR / "intersection_4way.usda")
 
 
-def make_ackermann_car_cfg(prim_path: str, init_pos: tuple[float, float, float] = (0.0, 0.0, CHASSIS_Z)) -> ArticulationCfg:
+def make_ackermann_car_cfg(
+    prim_path: str, init_pos: tuple[float, float, float] = (0.0, 0.0, CHASSIS_Z)
+) -> ArticulationCfg:
     """Create a GPU-native articulated Ackermann EV config."""
     return ArticulationCfg(
         prim_path=prim_path,

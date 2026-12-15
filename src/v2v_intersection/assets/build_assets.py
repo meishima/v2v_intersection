@@ -203,7 +203,12 @@ def build_intersection_4way(output_path: Path) -> None:
     root = UsdGeom.Xform.Define(stage, "/Intersection")
     stage.SetDefaultPrim(root.GetPrim())
 
-    def add_strip(name: str, pos: tuple[float, float, float], size: tuple[float, float, float], rgb: tuple[float, float, float]) -> None:
+    def add_strip(
+        name: str,
+        pos: tuple[float, float, float],
+        size: tuple[float, float, float],
+        rgb: tuple[float, float, float],
+    ) -> None:
         cube = UsdGeom.Cube.Define(stage, f"/Intersection/{name}")
         cube.CreateSizeAttr(1.0)
         cube.AddTranslateOp().Set(Gf.Vec3d(*pos))

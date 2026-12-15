@@ -14,13 +14,21 @@ from isaaclab.utils import configclass
 from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
+
 from isaaclab_tasks.utils import PresetCfg
 
 from v2v_intersection.assets.ackermann_car_cfg import (
     make_ackermann_car_cfg,
     make_intersection_visual_cfg,
 )
-from v2v_intersection.assets.build_assets import CHASSIS_Z, TRACK_WIDTH, WHEEL_RADIUS, WHEELBASE
+from v2v_intersection.assets.build_assets import (
+    CHASSIS_LENGTH,
+    CHASSIS_WIDTH,
+    CHASSIS_Z,
+    TRACK_WIDTH,
+    WHEEL_RADIUS,
+    WHEELBASE,
+)
 
 
 def _make_physics_preset(nconmax: int, njmax: int) -> PresetCfg:
@@ -83,6 +91,8 @@ class Intersection4CarSceneCfg(IntersectionBaseSceneCfg):
 NUM_LIDAR_RAYS = 16
 K_NEIGHBORS = 4
 SINGLE_AGENT_OBS_DIM = 15 + 3 + NUM_LIDAR_RAYS + K_NEIGHBORS * 8  # 66
+V2V_INTENT_DIM = K_NEIGHBORS * 3
+MULTI_AGENT_OBS_DIM = SINGLE_AGENT_OBS_DIM + V2V_INTENT_DIM  # 78
 PER_CAR_GLOBAL_STATE_DIM = 13
 
 
@@ -107,7 +117,10 @@ class IntersectionMarlEnvCfg(DirectMARLEnvCfg):
     # V2V & safety parameters
     k_neighbors: int = K_NEIGHBORS
     v2v_range_m: float = 60.0
-    collision_circle_radius: float = 0.95  # 3-circle OBB approximation of 4.0m x 1.8m car
+    car_half_length: float = 0.5 * CHASSIS_LENGTH
+    car_half_width: float = 0.5 * CHASSIS_WIDTH
+    collision_margin_m: float = 0.05       # gap treated as contact (physics keeps touching cars apart)
+    v2v_share_intent: bool = False         # broadcast each neighbor's maneuver (adds K_NEIGHBORS * 3 inputs)
     safe_clearance_m: float = 1.5
     max_cross_track_err: float = 3.8
     goal_tolerance_m: float = 2.0
@@ -137,6 +150,11 @@ class IntersectionMarlEnvCfg(DirectMARLEnvCfg):
     rew_offroad_penalty: float = -15.0
     use_stanley_steering: bool = False
 
+    # Corner speed limiter, active only together with Stanley steering
+    corner_lat_accel: float = 4.5          # [m/s^2] -> 4.9 m/s right, 6.3 m/s left
+    corner_brake_decel: float = 3.0        # [m/s^2]
+    corner_brake_margin_m: float = 1.0
+
     # Default (1-car İP2 setup)
     possible_agents: list[str] = ["car_0"]
     action_spaces: dict[str, int] = {"car_0": 2}
@@ -157,18 +175,19 @@ class Intersection4CarEnvCfg(IntersectionMarlEnvCfg):
 
     possible_agents: list[str] = ["car_0", "car_1", "car_2", "car_3"]
     use_stanley_steering: bool = True
+    v2v_share_intent: bool = True
     action_spaces: dict[str, int] = {f"car_{i}": 1 for i in range(4)}
-    observation_spaces: dict[str, int] = {f"car_{i}": SINGLE_AGENT_OBS_DIM for i in range(4)}
+    observation_spaces: dict[str, int] = {f"car_{i}": MULTI_AGENT_OBS_DIM for i in range(4)}
     state_space: int = 4 * PER_CAR_GLOBAL_STATE_DIM
 
     spawn_offset_range: tuple[float, float] = (0.0, 10.0)
     safe_clearance_m: float = 1.2
     rew_offroad_penalty: float = -35.0
     rew_steer_rate_penalty: float = 0.0
-    
+
     sim: SimulationCfg = SimulationCfg(
         dt=0.01,
         render_interval=5,
         physics=_make_physics_preset(nconmax=96, njmax=384),
     )
-    scene: InteractiveSceneCfg = Intersection4CarSceneCfg(num_envs=64, env_spacing=110.0)
+    scene: InteractiveSceneCfg = Intersection4CarSceneCfg(num_envs=512, env_spacing=110.0)

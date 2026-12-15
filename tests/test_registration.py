@@ -15,7 +15,19 @@ def test_task_registrations():
     expected = {
         "V2vIntersection-Balance-Marl-Cartpole-Direct": {
             "entry_point": "v2v_intersection.tasks.balance_marl_direct.config.cartpole.env:BalanceMarlEnv",
-            "env_cfg_entry_point": "v2v_intersection.tasks.balance_marl_direct.config.cartpole.env_cfg:BalanceMarlEnvCfg",
+            "env_cfg_entry_point": (
+                "v2v_intersection.tasks.balance_marl_direct.config.cartpole.env_cfg:BalanceMarlEnvCfg"
+            ),
+            "default_agent": "skrl",
+        },
+        "V2vIntersection-Single-Direct": {
+            "entry_point": "v2v_intersection.tasks.intersection_marl_direct.env:IntersectionMarlEnv",
+            "env_cfg_entry_point": "v2v_intersection.tasks.intersection_marl_direct.env_cfg:IntersectionMarlEnvCfg",
+            "default_agent": "skrl",
+        },
+        "V2vIntersection-FourCar-Direct": {
+            "entry_point": "v2v_intersection.tasks.intersection_marl_direct.env:IntersectionMarlEnv",
+            "env_cfg_entry_point": "v2v_intersection.tasks.intersection_marl_direct.env_cfg:Intersection4CarEnvCfg",
             "default_agent": "skrl",
         },
     }

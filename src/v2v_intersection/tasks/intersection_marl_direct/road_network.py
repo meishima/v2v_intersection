@@ -247,4 +247,5 @@ if __name__ == "__main__":
         assert torch.allclose(proj["progress_s"], torch.zeros(4), atol=1e-4)
         assert torch.allclose(proj["cross_track_err"], torch.zeros(4), atol=1e-4)
         assert torch.allclose(proj["heading_err"], torch.zeros(4), atol=1e-4)
-        print(f"{name:8s} OK | total_len={proj['total_length'][0]:.2f} m | conflict_dist={proj['dist_to_conflict'][0]:.2f} m")
+        total, conflict = proj["total_length"][0], proj["dist_to_conflict"][0]
+        print(f"{name:8s} OK | total_len={total:.2f} m | conflict_dist={conflict:.2f} m")

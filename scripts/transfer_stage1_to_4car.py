@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import copy
 from pathlib import Path
 
@@ -10,17 +11,29 @@ import torch
 STAGE1_CKPT = Path(
     "logs/skrl/v2v_intersection_mappo/2026-12-02_18-11-40_mappo_torch/checkpoints/best_agent.pt"
 )
-STAGE2_TEMPLATE = Path(
-    "logs/skrl/v2v_intersection_mappo/2026-12-06_18-04-37_mappo_torch/checkpoints/best_agent.pt"
-)
 OUT_CKPT = Path("logs/skrl/v2v_intersection_mappo/stage2_4car_init.pt")
 
 V2V_START_IDX = 34  # 15 ego + 3 maneuver + 16 LiDAR = 34; indices 34..65 are V2V neighbors
 
 
+def adapt(tensor: torch.Tensor, template: torch.Tensor, fill: float = 0.0) -> torch.Tensor:
+    """Copy the overlapping part of tensor into the template's shape.
+
+    Extra V2V intent inputs sit at the end of the observation and throttle is action 0, so the
+    leading entries line up; the single-car steering output is dropped (Stanley steers instead).
+    """
+    out = torch.full_like(template, fill)
+    region = tuple(slice(0, min(a, b)) for a, b in zip(tensor.shape, template.shape, strict=True))
+    out[region] = tensor[region].to(out.dtype)
+    return out
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--template", type=Path, required=True, help="any checkpoint from the current 4-car task")
+    args = parser.parse_args()
     s1 = torch.load(STAGE1_CKPT, map_location="cpu", weights_only=False)
-    s2 = torch.load(STAGE2_TEMPLATE, map_location="cpu", weights_only=False)
+    s2 = torch.load(args.template, map_location="cpu", weights_only=False)
 
     src_agent = s1["car_0"]
 
@@ -36,14 +49,18 @@ def main() -> None:
         if "log_std_parameter" in policy_sd:
             # Moderate exploration: std ~0.37 (enough to explore braking/yielding without swerving off-road)
             policy_sd["log_std_parameter"] = torch.full_like(policy_sd["log_std_parameter"], -1.0)
-        s2[name]["policy"] = policy_sd
+        s2[name]["policy"] = {k: adapt(v, s2[name]["policy"][k]) for k, v in policy_sd.items()}
 
         obs_pre = copy.deepcopy(src_agent["observation_preprocessor"])
         if "running_mean" in obs_pre:
             obs_pre["running_mean"][V2V_START_IDX:] = 0.0
         if "running_variance" in obs_pre:
             obs_pre["running_variance"][V2V_START_IDX:] = 1.0
-        s2[name]["observation_preprocessor"] = obs_pre
+        template_pre = s2[name]["observation_preprocessor"]
+        s2[name]["observation_preprocessor"] = {
+            k: adapt(v, template_pre[k], 1.0 if k == "running_variance" else 0.0) if v.ndim else v
+            for k, v in obs_pre.items()
+        }
 
         if "optimizer" in s2[name]:
             del s2[name]["optimizer"]

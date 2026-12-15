@@ -10,7 +10,9 @@ import gymnasium as gym
 import torch
 
 from isaaclab.app import add_launcher_args, launch_simulation
+
 from isaaclab_rl.entrypoints.common import close_env
+
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
 import v2v_intersection.tasks  # noqa: F401  (registers V2vIntersection-* tasks)
