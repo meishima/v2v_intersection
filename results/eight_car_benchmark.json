@@ -1,0 +1,348 @@
+{
+  "seeds": [
+    4001,
+    4002
+  ],
+  "episodes_per_seed": 512,
+  "results": {
+    "light:40": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.522216796875,
+      "waiting_s_per_car": 5.924189567565918,
+      "travel_s_per_car": 26.757164001464844,
+      "energy_wh_per_car": 41.802711486816406,
+      "mean_abs_jerk_mps3": 0.4424598813056946
+    },
+    "light:60": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.519775390625,
+      "waiting_s_per_car": 8.477188110351562,
+      "travel_s_per_car": 29.205995559692383,
+      "energy_wh_per_car": 42.01258850097656,
+      "mean_abs_jerk_mps3": 0.4106103777885437
+    },
+    "split:80": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.7420654296875,
+      "waiting_s_per_car": 22.38126564025879,
+      "travel_s_per_car": 44.29264450073242,
+      "energy_wh_per_car": 46.220733642578125,
+      "mean_abs_jerk_mps3": 0.3321192264556885
+    },
+    "logs/skrl/v2v_intersection_mappo/2026-12-16_01-24-02_mappo_torch_8car_eco/checkpoints/agent_38400.pt": {
+      "episodes": 1024,
+      "all_cross_rate": 0.978515625,
+      "car_cross_rate": 0.97900390625,
+      "collision_rate": 0.021484375,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.00012475049879867584,
+      "waiting_s_per_car": 0.0006487022619694471,
+      "travel_s_per_car": 19.691417694091797,
+      "energy_wh_per_car": 32.86048889160156,
+      "mean_abs_jerk_mps3": 0.44436055421829224
+    },
+    "safe:logs/skrl/v2v_intersection_mappo/2026-12-16_01-24-02_mappo_torch_8car_eco/checkpoints/agent_38400.pt": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.0006103515625,
+      "waiting_s_per_car": 0.0008544922457076609,
+      "travel_s_per_car": 19.79705047607422,
+      "energy_wh_per_car": 33.45187759399414,
+      "mean_abs_jerk_mps3": 0.4902721345424652,
+      "overridden_time_rate": 0.009755364619195461,
+      "cars_overridden_rate": 0.205810546875
+    },
+    "safe:const:1.0": {
+      "episodes": 1024,
+      "all_cross_rate": 0.9990234375,
+      "car_cross_rate": 0.9991455078125,
+      "collision_rate": 0.0009765625,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.31805962324142456,
+      "waiting_s_per_car": 0.7099949717521667,
+      "travel_s_per_car": 19.547374725341797,
+      "energy_wh_per_car": 45.01802444458008,
+      "mean_abs_jerk_mps3": 1.0408462285995483,
+      "overridden_time_rate": 0.21657049655914307,
+      "cars_overridden_rate": 0.770751953125
+    },
+    "safe:random": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.10400390625,
+      "waiting_s_per_car": 0.2537353038787842,
+      "travel_s_per_car": 27.405176162719727,
+      "energy_wh_per_car": 59.0550422668457,
+      "mean_abs_jerk_mps3": 1.7728856801986694,
+      "overridden_time_rate": 0.1861448436975479,
+      "cars_overridden_rate": 0.9149169921875
+    }
+  },
+  "comparisons": [
+    {
+      "source": "logs/skrl/v2v_intersection_mappo/2026-12-16_01-24-02_mappo_torch_8car_eco/checkpoints/agent_38400.pt",
+      "reference": "light:40",
+      "episodes": 1002,
+      "wait_s": {
+        "change": -0.9998906850814819,
+        "low": -1.0,
+        "high": -0.999667227268219
+      },
+      "travel_s": {
+        "change": -0.26453351974487305,
+        "low": -0.2691318094730377,
+        "high": -0.26004788279533386
+      },
+      "energy_wh": {
+        "change": -0.21441805362701416,
+        "low": -0.2174985557794571,
+        "high": -0.21136334538459778
+      }
+    },
+    {
+      "source": "safe:logs/skrl/v2v_intersection_mappo/2026-12-16_01-24-02_mappo_torch_8car_eco/checkpoints/agent_38400.pt",
+      "reference": "light:40",
+      "episodes": 1024,
+      "wait_s": {
+        "change": -0.9998557567596436,
+        "low": -1.0,
+        "high": -0.9996348023414612
+      },
+      "travel_s": {
+        "change": -0.26012152433395386,
+        "low": -0.26469480991363525,
+        "high": -0.2555220425128937
+      },
+      "energy_wh": {
+        "change": -0.19976770877838135,
+        "low": -0.20294412970542908,
+        "high": -0.19649668037891388
+      }
+    },
+    {
+      "source": "safe:const:1.0",
+      "reference": "light:40",
+      "episodes": 1023,
+      "wait_s": {
+        "change": -0.8800851702690125,
+        "low": -0.8869493007659912,
+        "high": -0.8725233674049377
+      },
+      "travel_s": {
+        "change": -0.26932311058044434,
+        "low": -0.2742084562778473,
+        "high": -0.2642453610897064
+      },
+      "energy_wh": {
+        "change": 0.07705700397491455,
+        "low": 0.07215480506420135,
+        "high": 0.082002192735672
+      }
+    },
+    {
+      "source": "safe:random",
+      "reference": "light:40",
+      "episodes": 1024,
+      "wait_s": {
+        "change": -0.9571695923805237,
+        "low": -0.9625430703163147,
+        "high": -0.9518994092941284
+      },
+      "travel_s": {
+        "change": 0.024218082427978516,
+        "low": 0.015044811181724072,
+        "high": 0.03280892223119736
+      },
+      "energy_wh": {
+        "change": 0.4127086400985718,
+        "low": 0.40531617403030396,
+        "high": 0.4199572801589966
+      }
+    },
+    {
+      "source": "logs/skrl/v2v_intersection_mappo/2026-12-16_01-24-02_mappo_torch_8car_eco/checkpoints/agent_38400.pt",
+      "reference": "light:60",
+      "episodes": 1002,
+      "wait_s": {
+        "change": -0.9999234080314636,
+        "low": -1.0,
+        "high": -0.9997665882110596
+      },
+      "travel_s": {
+        "change": -0.3258020877838135,
+        "low": -0.33164361119270325,
+        "high": -0.3198978006839752
+      },
+      "energy_wh": {
+        "change": -0.21831876039505005,
+        "low": -0.2213222235441208,
+        "high": -0.21518616378307343
+      }
+    },
+    {
+      "source": "safe:logs/skrl/v2v_intersection_mappo/2026-12-16_01-24-02_mappo_torch_8car_eco/checkpoints/agent_38400.pt",
+      "reference": "light:60",
+      "episodes": 1024,
+      "wait_s": {
+        "change": -0.9998992085456848,
+        "low": -1.0,
+        "high": -0.9997454285621643
+      },
+      "travel_s": {
+        "change": -0.32215797901153564,
+        "low": -0.3278767764568329,
+        "high": -0.3163638710975647
+      },
+      "energy_wh": {
+        "change": -0.20376533269882202,
+        "low": -0.20704302191734314,
+        "high": -0.20049144327640533
+      }
+    },
+    {
+      "source": "safe:const:1.0",
+      "reference": "light:60",
+      "episodes": 1023,
+      "wait_s": {
+        "change": -0.9162625074386597,
+        "low": -0.9211610555648804,
+        "high": -0.9110561013221741
+      },
+      "travel_s": {
+        "change": -0.33073264360427856,
+        "low": -0.33650892972946167,
+        "high": -0.3251197636127472
+      },
+      "energy_wh": {
+        "change": 0.0716162919998169,
+        "low": 0.06659072637557983,
+        "high": 0.07670048624277115
+      }
+    },
+    {
+      "source": "safe:random",
+      "reference": "light:60",
+      "episodes": 1024,
+      "wait_s": {
+        "change": -0.9700684547424316,
+        "low": -0.9737924337387085,
+        "high": -0.9663070440292358
+      },
+      "travel_s": {
+        "change": -0.061659276485443115,
+        "low": -0.07125319540500641,
+        "high": -0.051694128662347794
+      },
+      "energy_wh": {
+        "change": 0.405651330947876,
+        "low": 0.3983909487724304,
+        "high": 0.41272199153900146
+      }
+    },
+    {
+      "source": "logs/skrl/v2v_intersection_mappo/2026-12-16_01-24-02_mappo_torch_8car_eco/checkpoints/agent_38400.pt",
+      "reference": "split:80",
+      "episodes": 1002,
+      "wait_s": {
+        "change": -0.9999710321426392,
+        "low": -1.0,
+        "high": -0.9999125003814697
+      },
+      "travel_s": {
+        "change": -0.5555012226104736,
+        "low": -0.5585322380065918,
+        "high": -0.5525380373001099
+      },
+      "energy_wh": {
+        "change": -0.28919166326522827,
+        "low": -0.29181116819381714,
+        "high": -0.286657452583313
+      }
+    },
+    {
+      "source": "safe:logs/skrl/v2v_intersection_mappo/2026-12-16_01-24-02_mappo_torch_8car_eco/checkpoints/agent_38400.pt",
+      "reference": "split:80",
+      "episodes": 1024,
+      "wait_s": {
+        "change": -0.999961793422699,
+        "low": -1.0,
+        "high": -0.9999039769172668
+      },
+      "travel_s": {
+        "change": -0.5530397891998291,
+        "low": -0.5559485554695129,
+        "high": -0.550049364566803
+      },
+      "energy_wh": {
+        "change": -0.2762581706047058,
+        "low": -0.27904999256134033,
+        "high": -0.27327612042427063
+      }
+    },
+    {
+      "source": "safe:const:1.0",
+      "reference": "split:80",
+      "episodes": 1023,
+      "wait_s": {
+        "change": -0.9682774543762207,
+        "low": -0.9701092839241028,
+        "high": -0.9663746953010559
+      },
+      "travel_s": {
+        "change": -0.5586720108985901,
+        "low": -0.5617325305938721,
+        "high": -0.5556908845901489
+      },
+      "energy_wh": {
+        "change": -0.025960803031921387,
+        "low": -0.02982085384428501,
+        "high": -0.02203383296728134
+      }
+    },
+    {
+      "source": "safe:random",
+      "reference": "split:80",
+      "episodes": 1024,
+      "wait_s": {
+        "change": -0.9886630773544312,
+        "low": -0.9901115894317627,
+        "high": -0.9872509241104126
+      },
+      "travel_s": {
+        "change": -0.3812703490257263,
+        "low": -0.3864297568798065,
+        "high": -0.37607911229133606
+      },
+      "energy_wh": {
+        "change": 0.2776743173599243,
+        "low": 0.2721611261367798,
+        "high": 0.2835158407688141
+      }
+    }
+  ]
+}

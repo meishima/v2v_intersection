@@ -3,7 +3,7 @@
 The cars keep the same physics, steering and corner speed limit as with the learned policy; only
 the throttle follows fixed rules. Drivers obey the light, accelerate and brake according to the
 Intelligent Driver Model (IDM, Treiber et al. 2000) and yield to oncoming traffic when turning left.
-There is no car-following, so this baseline supports one car per approach.
+With several cars per road they also follow the car in front, so queues form at a red light.
 """
 
 from __future__ import annotations
@@ -70,12 +70,19 @@ class DriverCfg:
     yield_clearance_m: float = 1.0  # smallest predicted gap to oncoming cars when turning left
 
 
-def idm_accel(speed: torch.Tensor, desired_speed: float, gap: torch.Tensor | None, cfg: DriverCfg) -> torch.Tensor:
-    """IDM acceleration [m/s^2], with a standing obstacle `gap` meters ahead or on a free road (None)."""
+def idm_accel(
+    speed: torch.Tensor,
+    desired_speed: float,
+    gap: torch.Tensor | None,
+    cfg: DriverCfg,
+    lead_speed: torch.Tensor | float = 0.0,
+) -> torch.Tensor:
+    """IDM acceleration [m/s^2] behind something `gap` meters ahead that moves at `lead_speed`, or on a free road."""
     free = 1.0 - (speed / desired_speed) ** 4
     if gap is None:
         return cfg.accel * free
-    wanted = cfg.standstill_gap_m + speed * cfg.headway_s + speed**2 / (2.0 * math.sqrt(cfg.accel * cfg.decel))
+    approach = speed * (speed - lead_speed) / (2.0 * math.sqrt(cfg.accel * cfg.decel))
+    wanted = cfg.standstill_gap_m + torch.clamp(speed * cfg.headway_s + approach, min=0.0)
     return cfg.accel * (free - (wanted / gap.clamp(min=0.1)) ** 2)
 
 
@@ -83,9 +90,12 @@ class TrafficLightController:
     """Throttle for all cars of an IntersectionMarlEnv that uses Stanley steering."""
 
     def __init__(self, env: IntersectionMarlEnv, plan: SignalPlan, seed: int, driver: DriverCfg = DriverCfg()):
-        if not env.cfg.use_stanley_steering or len(env.agent_names) > 4:
-            raise ValueError("The traffic light needs Stanley steering and at most one car per approach")
+        if not env.cfg.use_stanley_steering:
+            raise ValueError("The traffic light only controls the throttle, so it needs Stanley steering")
         self.env, self.plan, self.driver = env, plan, driver
+        self.queues = len(env.agent_names) > 4
+        # Cars that waited for a gap in oncoming traffic in the previous step
+        self.held = torch.zeros_like(env.finished)
         # Cars arrive at a random moment of the cycle. A separate generator keeps the spawns untouched.
         generator = torch.Generator(device=env.device).manual_seed(seed)
         self.time_s = plan.cycle_s * torch.rand(env.num_envs, generator=generator, device=env.device)
@@ -101,12 +111,24 @@ class TrafficLightController:
         needed_decel = speed**2 / (2.0 * gap.clamp(min=0.1))
         stop = (color == RED) & (needed_decel <= env.cfg.max_decel_mps2)
         stop |= (color == YELLOW) & (needed_decel <= driver.yellow_decel)
-        stop = (stop | self._left_turn_blocked(color, entered)) & ~entered
+        blocked = self._left_turn_blocked(color, entered)
+        self.held = blocked & ~entered
+        if self.queues:
+            # A left-turner that is already past the line waits in front of the oncoming lane instead
+            facing = (env.approach_ids.unsqueeze(1) - env.approach_ids.unsqueeze(2)) % 4 == 2
+            to_oncoming = torch.where(facing & torch.isfinite(env._to_enter), env._to_enter, torch.inf).amin(dim=2)
+            waits_inside = blocked & entered & (to_oncoming > 0.0) & torch.isfinite(to_oncoming)
+            gap = torch.where(waits_inside, to_oncoming, gap)
+            self.held |= waits_inside
+        stop = (stop & ~entered) | self.held
 
         go = idm_accel(speed, env.cfg.max_speed_mps, None, driver)
         # Nobody accelerates toward a red light
         brake = torch.clamp(idm_accel(speed, env.cfg.max_speed_mps, gap, driver), max=0.0)
         accel = torch.where(stop, brake, go)
+        if self.queues:
+            lead_gap, lead_speed = env.car_in_front()
+            accel = torch.minimum(accel, idm_accel(speed, env.cfg.max_speed_mps, lead_gap, driver, lead_speed))
         throttle = torch.where(accel >= 0.0, accel / env.cfg.max_accel_mps2, accel / env.cfg.max_decel_mps2)
         return {name: throttle[:, i : i + 1].clamp(-1.0, 1.0) for i, name in enumerate(env.agent_names)}
 
@@ -122,6 +144,10 @@ class TrafficLightController:
         ahead |= (progress.unsqueeze(1) == progress.unsqueeze(2)) & (order.unsqueeze(0) < order.unsqueeze(1))
         has_priority = ~left.unsqueeze(1) | ahead
         coming = ~env.finished & ((color != RED) | entered)
+        if self.queues:
+            # Cars stuck behind a waiting left-turner are not coming; without this, both roads could block each other
+            behind = (approach.unsqueeze(1) == approach.unsqueeze(2)) & (progress.unsqueeze(1) > progress.unsqueeze(2))
+            coming &= ~torch.any(behind & self.held.unsqueeze(1), dim=2)
         yields = left.unsqueeze(2) & oncoming & has_priority & coming.unsqueeze(1)
         if not yields.any():
             return torch.zeros_like(left)

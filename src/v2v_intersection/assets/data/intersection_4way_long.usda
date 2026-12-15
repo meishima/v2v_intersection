@@ -1,0 +1,181 @@
+#usda 1.0
+(
+    defaultPrim = "Intersection"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Intersection"
+{
+    def Cube "road_ew"
+    {
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.21)]
+        double size = 1
+        float3 xformOp:scale = (430, 7, 0.004)
+        double3 xformOp:translate = (0, 0, 0.002)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "road_ns"
+    {
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.21)]
+        double size = 1
+        float3 xformOp:scale = (7, 430, 0.004)
+        double3 xformOp:translate = (0, 0, 0.002)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "center_pad"
+    {
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.21)]
+        double size = 1
+        float3 xformOp:scale = (14, 14, 0.004)
+        double3 xformOp:translate = (0, 0, 0.0025)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "centerline_n"
+    {
+        color3f[] primvars:displayColor = [(0.95, 0.78, 0.12)]
+        double size = 1
+        float3 xformOp:scale = (0.14, 208, 0.002)
+        double3 xformOp:translate = (0, 111, 0.006)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "centerline_s"
+    {
+        color3f[] primvars:displayColor = [(0.95, 0.78, 0.12)]
+        double size = 1
+        float3 xformOp:scale = (0.14, 208, 0.002)
+        double3 xformOp:translate = (0, -111, 0.006)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "centerline_e"
+    {
+        color3f[] primvars:displayColor = [(0.95, 0.78, 0.12)]
+        double size = 1
+        float3 xformOp:scale = (208, 0.14, 0.002)
+        double3 xformOp:translate = (111, 0, 0.006)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "centerline_w"
+    {
+        color3f[] primvars:displayColor = [(0.95, 0.78, 0.12)]
+        double size = 1
+        float3 xformOp:scale = (208, 0.14, 0.002)
+        double3 xformOp:translate = (-111, 0, 0.006)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "stop_south"
+    {
+        color3f[] primvars:displayColor = [(0.92, 0.92, 0.92)]
+        double size = 1
+        float3 xformOp:scale = (3.3, 0.4, 0.002)
+        double3 xformOp:translate = (1.75, -7, 0.007)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "stop_north"
+    {
+        color3f[] primvars:displayColor = [(0.92, 0.92, 0.92)]
+        double size = 1
+        float3 xformOp:scale = (3.3, 0.4, 0.002)
+        double3 xformOp:translate = (-1.75, 7, 0.007)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "stop_west"
+    {
+        color3f[] primvars:displayColor = [(0.92, 0.92, 0.92)]
+        double size = 1
+        float3 xformOp:scale = (0.4, 3.3, 0.002)
+        double3 xformOp:translate = (-7, -1.75, 0.007)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "stop_east"
+    {
+        color3f[] primvars:displayColor = [(0.92, 0.92, 0.92)]
+        double size = 1
+        float3 xformOp:scale = (0.4, 3.3, 0.002)
+        double3 xformOp:translate = (7, 1.75, 0.007)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "curb_n_neg"
+    {
+        color3f[] primvars:displayColor = [(0.35, 0.37, 0.39)]
+        double size = 1
+        float3 xformOp:scale = (0.25, 208, 0.004)
+        double3 xformOp:translate = (-3.65, 111, 0.005)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "curb_s_neg"
+    {
+        color3f[] primvars:displayColor = [(0.35, 0.37, 0.39)]
+        double size = 1
+        float3 xformOp:scale = (0.25, 208, 0.004)
+        double3 xformOp:translate = (-3.65, -111, 0.005)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "curb_e_neg"
+    {
+        color3f[] primvars:displayColor = [(0.35, 0.37, 0.39)]
+        double size = 1
+        float3 xformOp:scale = (208, 0.25, 0.004)
+        double3 xformOp:translate = (111, -3.65, 0.005)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "curb_w_neg"
+    {
+        color3f[] primvars:displayColor = [(0.35, 0.37, 0.39)]
+        double size = 1
+        float3 xformOp:scale = (208, 0.25, 0.004)
+        double3 xformOp:translate = (-111, -3.65, 0.005)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "curb_n_pos"
+    {
+        color3f[] primvars:displayColor = [(0.35, 0.37, 0.39)]
+        double size = 1
+        float3 xformOp:scale = (0.25, 208, 0.004)
+        double3 xformOp:translate = (3.65, 111, 0.005)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "curb_s_pos"
+    {
+        color3f[] primvars:displayColor = [(0.35, 0.37, 0.39)]
+        double size = 1
+        float3 xformOp:scale = (0.25, 208, 0.004)
+        double3 xformOp:translate = (3.65, -111, 0.005)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "curb_e_pos"
+    {
+        color3f[] primvars:displayColor = [(0.35, 0.37, 0.39)]
+        double size = 1
+        float3 xformOp:scale = (208, 0.25, 0.004)
+        double3 xformOp:translate = (111, 3.65, 0.005)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "curb_w_pos"
+    {
+        color3f[] primvars:displayColor = [(0.35, 0.37, 0.39)]
+        double size = 1
+        float3 xformOp:scale = (208, 0.25, 0.004)
+        double3 xformOp:translate = (-111, 3.65, 0.005)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+}
+

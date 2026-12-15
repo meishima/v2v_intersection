@@ -22,11 +22,14 @@ from dataclasses import dataclass
 
 import torch
 
+from .collision import obb_clearance
+
 
 @dataclass(frozen=True)
 class RoadGeometryCfg:
     lane_width: float = 3.5          # [m]
-    arm_length: float = 45.0         # [m] spawn/goal distance from center along arm
+    arm_length: float = 45.0         # [m] start of the approach lanes, distance from center
+    exit_arm_length: float = 45.0    # [m] end of the exit lanes, distance from center
     conflict_boundary: float = 7.0   # [m] stop-line distance from center
 
     @property
@@ -62,7 +65,7 @@ class IntersectionRoadNetwork:
 
         # Segment lengths in canonical (South->North) frame
         self.entry_len = cfg.arm_length - cfg.conflict_boundary          # 38.0 m
-        self.exit_len = cfg.arm_length - cfg.conflict_boundary           # 38.0 m
+        self.exit_len = cfg.exit_arm_length - cfg.conflict_boundary      # 38.0 m
 
         self.mid_len = torch.tensor(
             [
@@ -260,6 +263,45 @@ class IntersectionRoadNetwork:
             torch.where(maneuver_ids == 2, curv_left, torch.zeros_like(s)),
         )
         return torch.where(in_arc, turn_curv, torch.zeros_like(s))
+
+    def conflict_zones(
+        self, half_length: float, half_width: float, margin: float, step: float = 0.25
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Find the stretch of each route where a car can touch a car on another route.
+
+        Returns (enter, leave) in meters past the own stop line, each of shape (4, 3, 3). The first index is
+        the other car's approach relative to the own one (0 same road, 1 from the right, 2 oncoming, 3 from
+        the left), then the own maneuver, then the maneuver of the other car.
+          - Crossing routes: a car blocks the other route between enter and leave.
+          - Routes that end in the same lane: leave is the point from which the other car can follow.
+          - Same road: enter is -inf; leave is where the routes separate (inf for the same maneuver).
+          - Routes that never touch: enter is inf and leave is -inf.
+        """
+        past_line = torch.arange(-12.0, float(self.mid_len.max()) + self.exit_len, step, device=self.device)
+        maneuver = torch.arange(3, device=self.device)
+        s = (self.entry_len + past_line).expand(4, 3, -1)
+        poses = self.pose_at(s, torch.arange(4, device=self.device).view(4, 1, 1), maneuver.view(1, 3, 1))
+        own = tuple(q[:1].view(1, 3, 1, -1, 1) for q in poses)
+        other = tuple(q.view(4, 1, 3, 1, -1) for q in poses)
+        touch = obb_clearance(own, other, half_length, half_width) < margin  # (4, 3, 3, own, other)
+
+        def first(mask: torch.Tensor) -> torch.Tensor:
+            return torch.where(mask, past_line, torch.inf).amin(dim=-1)
+
+        def last(mask: torch.Tensor) -> torch.Tensor:
+            return torch.where(mask, past_line, -torch.inf).amax(dim=-1)
+
+        enter, leave = first(touch.any(dim=-1)), last(touch.any(dim=-1))
+        # Same exit lane: the first car only has to clear the spot where the second one joins
+        other_joins = first(touch.any(dim=-2))
+        blocks_joining = (touch & (past_line <= other_joins[..., None, None] + 1.0)).any(dim=-1)
+        turn = torch.tensor([0, -1, 1], device=self.device)  # change of direction in quarter turns
+        approach = torch.arange(4, device=self.device).view(4, 1, 1)
+        same_exit = (turn.view(1, 3, 1) - turn.view(1, 1, 3) - approach) % 4 == 0
+        leave = torch.where(same_exit, last(blocks_joining), leave)
+        enter[0] = -torch.inf
+        leave[0].fill_diagonal_(torch.inf)
+        return enter, leave
 
 
 if __name__ == "__main__":

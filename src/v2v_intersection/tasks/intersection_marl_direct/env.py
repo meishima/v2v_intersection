@@ -55,9 +55,13 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self.dt_ctrl: float = self.cfg.sim.dt * self.cfg.decimation
 
         self.cars = [self.scene[name] for name in self.agent_names]
-        self.road = IntersectionRoadNetwork(RoadGeometryCfg(), device=self.device)
+        self.road = IntersectionRoadNetwork(
+            RoadGeometryCfg(arm_length=self.cfg.arm_length_m, exit_arm_length=self.cfg.exit_arm_length_m),
+            device=self.device,
+        )
         self.eco_cfg = EcoModelCfg()
         self._hold_idx = list(self.cfg.predict_accels).index(0.0)
+        self._predict_accels = torch.tensor(self.cfg.predict_accels, device=self.device).view(-1, 1, 1)
         # Turn radius per maneuver (straight, right, left)
         self._turn_radius = torch.tensor(
             [1.0e6, self.road.cfg.right_radius, self.road.cfg.left_radius], device=self.device
@@ -66,6 +70,7 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self.lidar = VectorizedLidar2D(
             num_rays=self.cfg.num_lidar_rays,
             max_range=self.cfg.lidar_max_range_m,
+            arm_extent=max(self.cfg.arm_length_m, self.cfg.exit_arm_length_m) + 10.0,
             device=self.device,
         )
 
@@ -117,6 +122,7 @@ class IntersectionMarlEnv(DirectMARLEnv):
 
         # Telemetry accumulators (per episode)
         self.episode_energy_wh = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
+        self.step_energy_wh = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
         self.step_power_kw = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
         self.step_jerk = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
 
@@ -142,6 +148,7 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self._collided = torch.zeros((n_e, n_a), dtype=torch.bool, device=self.device)
         # Car poses at each physics step since the last control step, see _touched_between_steps
         self._substep_poses: list[torch.Tensor] = []
+        self._substep = 0
         self._offroad = torch.zeros((n_e, n_a), dtype=torch.bool, device=self.device)
         self._proj: dict[str, torch.Tensor] = {}
 
@@ -152,41 +159,45 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self.prev_cmd_steer.copy_(self.cmd_steer)
         self.prev_cmd_accel.copy_(self.cmd_accel)
         self._substep_poses.clear()
-        proj = self._proj
+        self._substep = 0
 
-        for i, name in enumerate(self.agent_names):
-            act = torch.clamp(actions[name], -1.0, 1.0)
-            a_norm = act[:, 0]
-
-            if self.cfg.use_stanley_steering:
-                v = self._v_long[:, i]
-                cte = proj["cross_track_err"][:, i]
-                herr = proj["heading_err"][:, i]
-                curv = proj["path_curvature"][:, i]
-                delta_ff = torch.atan(self.cfg.wheelbase * curv)
-                delta_fb = -1.2 * herr - torch.atan2(1.8 * cte, v.clamp(min=1.5))
-                s_norm = torch.clamp((delta_ff + delta_fb) / self.cfg.max_steer_rad, -1.0, 1.0)
-            else:
-                s_norm = act[:, 1]
-
-            a_cmd = torch.where(
-                a_norm >= 0.0,
-                a_norm * self.cfg.max_accel_mps2,
-                a_norm * self.cfg.max_decel_mps2,
-            )
-            a_cmd = torch.where(self.finished[:, i], torch.full_like(a_cmd, -3.0), a_cmd)
-            self.cmd_accel[:, i] = a_cmd
-            self.target_speed[:, i] = torch.clamp(
-                self.target_speed[:, i] + a_cmd * self.dt_ctrl,
-                min=0.0,
-                max=self.cfg.max_speed_mps,
-            )
-            if self.cfg.use_stanley_steering:
-                self.target_speed[:, i] = torch.minimum(
-                    self.target_speed[:, i], self._corner_speed_limit(proj["progress_s"][:, i], self.maneuver_ids[:, i])
-                )
-            self.cmd_steer[:, i] = torch.where(self.finished[:, i], torch.zeros_like(s_norm), s_norm)
+        act = torch.clamp(torch.stack([actions[name] for name in self.agent_names], dim=1), -1.0, 1.0)
+        throttle = act[..., 0]
+        accel = torch.where(throttle >= 0.0, throttle * self.cfg.max_accel_mps2, throttle * self.cfg.max_decel_mps2)
+        after_goal = 1.5 if self.cfg.finished_cars_leave else -3.0
+        accel = self._override_accel(accel)
+        self.cmd_accel = torch.where(self.finished, torch.full_like(accel, after_goal), accel)
+        if not self.cfg.use_stanley_steering:
+            self._set_steering(act[..., 1])
         self.ctrl_jerk = (self.cmd_accel - self.prev_cmd_accel) / self.dt_ctrl
+
+    def _override_accel(self, accel: torch.Tensor) -> torch.Tensor:
+        """Hook for safety rules that may change the requested acceleration, (E, A)."""
+        return accel
+
+    def _set_steering(self, steer: torch.Tensor) -> None:
+        stopping = self.finished & (not self.cfg.finished_cars_leave)
+        self.cmd_steer = torch.where(stopping, torch.zeros_like(steer), steer)
+
+    def _update_low_level_targets(self) -> None:
+        """Advance the target speed by the commanded acceleration and steer along the route."""
+        proj = self._proj
+        if self._substep > 0:  # later in a long control step: use the current poses
+            poses = self._substep_poses[-1]
+            xy = poses[..., :2] - self.scene.env_origins[:, None, :2]
+            yaw = euler_xyz_from_quat(poses[..., 3:7].reshape(-1, 4))[2].view(self.finished.shape)
+            proj = self.road.project(xy[..., 0], xy[..., 1], wrap_angle(yaw), self.approach_ids, self.maneuver_ids)
+
+        dt = self.cfg.sim.dt * self.cfg.steer_interval
+        self.target_speed = torch.clamp(self.target_speed + self.cmd_accel * dt, 0.0, self.cfg.max_speed_mps)
+        if self.cfg.use_stanley_steering:
+            limit = self._corner_speed_limit(proj["progress_s"], self.maneuver_ids)
+            self.target_speed = torch.minimum(self.target_speed, limit)
+            delta_ff = torch.atan(self.cfg.wheelbase * proj["path_curvature"])
+            delta_fb = -1.2 * proj["heading_err"] - torch.atan2(
+                1.8 * proj["cross_track_err"], self._v_long.clamp(min=1.5)
+            )
+            self._set_steering(torch.clamp((delta_ff + delta_fb) / self.cfg.max_steer_rad, -1.0, 1.0))
 
     def _corner_speed_limit(self, progress_s: torch.Tensor, maneuver_ids: torch.Tensor) -> torch.Tensor:
         """Highest speed [m/s] from which a car can still brake to a safe turning speed."""
@@ -196,55 +207,85 @@ class IntersectionMarlEnv(DirectMARLEnv):
         past_turn = progress_s > self.road.entry_len + self.road.mid_len[maneuver_ids]
         return torch.where(past_turn, torch.full_like(limit, self.cfg.max_speed_mps), limit)
 
-    def _rollout(self, accel: float) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Predict every car's pose along its route at constant acceleration, each (E, A, T)."""
+    def _rollout_progress(self, accel: float | torch.Tensor, steps: int) -> torch.Tensor:
+        """Predict progress along the route at constant acceleration, shape (..., E, A, steps).
+
+        `accel` is one value for all cars or a tensor that broadcasts to (..., E, A).
+        """
         s = self._proj["progress_s"]
         v = torch.clamp(self._v_long, min=0.0)
         dt = self.cfg.predict_dt_s
         progress = []
-        for _ in range(self.cfg.predict_steps):
+        for _ in range(steps):
             v_next = torch.clamp(v + accel * dt, 0.0, self.cfg.max_speed_mps)
             if self.cfg.use_stanley_steering:
                 v_next = torch.minimum(v_next, self._corner_speed_limit(s, self.maneuver_ids))
             s = s + 0.5 * (v + v_next) * dt
             v = v_next
             progress.append(s)
-        return self.road.pose_at(
-            torch.stack(progress, dim=-1), self.approach_ids.unsqueeze(-1), self.maneuver_ids.unsqueeze(-1)
-        )
+        return torch.stack(progress, dim=-1)
+
+    def _rollout(self, accel: float | torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Predict every car's pose (x, y, yaw) along its route, see _rollout_progress."""
+        progress = self._rollout_progress(accel, self.cfg.predict_steps)
+        return self.road.pose_at(progress, self.approach_ids.unsqueeze(-1), self.maneuver_ids.unsqueeze(-1))
+
+    def _ignored_pairs(self) -> torch.Tensor:
+        """Pairs of cars that cannot crash any more (and each car with itself), shape (E, A, A)."""
+        same = torch.eye(self._num_cars, dtype=torch.bool, device=self.device)
+        left = self._left_scene()
+        ignored = same | left.unsqueeze(2) | left.unsqueeze(1)
+        return ignored | (self.finished.unsqueeze(2) & self.finished.unsqueeze(1))
+
+    def _left_scene(self) -> torch.Tensor:
+        """Finished cars that no longer matter to the others, shape (E, A)."""
+        if not self.cfg.finished_cars_leave:
+            return self.finished
+        return self._proj["dist_to_goal"] < -self.cfg.leave_distance_m
 
     def _update_predicted_risk(self) -> None:
-        """Crash risk in [0, 1] per car if it brakes, holds speed or accelerates while others hold speed.
+        """Crash risk in [0, 1] per car for each acceleration option while the others hold their speed.
 
         Uses only data the cars broadcast (position, speed, maneuver). Sooner conflicts count more.
         """
         if self._num_cars == 1:
             return
-        others = self._rollout(0.0)
-        inactive = self.finished.unsqueeze(2) | self.finished.unsqueeze(1)
-        ignore = inactive | torch.eye(self._num_cars, dtype=torch.bool, device=self.device)
+        ego = self._rollout(self._predict_accels)  # (P, E, A, T)
+        clearance = obb_clearance(
+            tuple(q.unsqueeze(3) for q in ego),
+            tuple(q[self._hold_idx].unsqueeze(1) for q in ego),
+            self.cfg.car_half_length,
+            self.cfg.car_half_width,
+        )  # (P, E, A, A, T)
         steps = torch.arange(1, self.cfg.predict_steps + 1, device=self.device)
         urgency = 1.0 - (steps - 1) / self.cfg.predict_steps
-        for p, accel in enumerate(self.cfg.predict_accels):
-            ego = others if accel == 0.0 else self._rollout(accel)
-            clearance = obb_clearance(
-                tuple(q.unsqueeze(2) for q in ego),
-                tuple(q.unsqueeze(1) for q in others),
-                self.cfg.car_half_length,
-                self.cfg.car_half_width,
-            )  # (E, A, A, T)
-            risk = torch.clamp(1.0 - clearance / self.cfg.safe_clearance_m, 0.0, 1.0) * urgency
-            self._risk[..., p] = risk.amax(dim=-1).masked_fill(ignore, 0.0).amax(dim=-1)
+        risk = torch.clamp(1.0 - clearance / self.cfg.safe_clearance_m, 0.0, 1.0) * urgency
+        self._risk = risk.amax(dim=-1).masked_fill(self._ignored_pairs(), 0.0).amax(dim=-1).permute(1, 2, 0)
+
+    def car_in_front(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """Bumper-to-bumper gap [m] to the next car on each car's own route (1000 if none) and its speed, (E, A)."""
+        shape = (self.num_envs, self._num_cars, self._num_cars)  # [e, i, j]: car j seen from the route of car i
+        other = [q.unsqueeze(1).expand(shape) for q in (self._x, self._y, self._yaw)]
+        route = [q.unsqueeze(2).expand(shape) for q in (self.approach_ids, self.maneuver_ids)]
+        seen = self.road.project(*other, *route)
+        ahead = seen["progress_s"] - self._proj["progress_s"].unsqueeze(2)
+        # A turning car blocks the lane until its tail is out; crossing traffic is not "in front"
+        heading = seen["heading_err"]
+        half_l, half_w = self.cfg.car_half_length, self.cfg.car_half_width
+        reach = half_l * torch.sin(heading).abs() + half_w * torch.cos(heading).abs()
+        in_lane = seen["cross_track_err"].abs() < half_w + reach + 0.2
+        in_lane &= (heading.abs() < 0.8) | (self.approach_ids.unsqueeze(1) == self.approach_ids.unsqueeze(2))
+        in_front = in_lane & (ahead > 0.0) & ~self._left_scene().unsqueeze(1)
+        gap, index = torch.where(in_front, ahead - 2.0 * self.cfg.car_half_length, 1.0e3).min(dim=2)
+        return gap, torch.gather(self._v_long, 1, index)
 
     def _car_clearance(self, x: torch.Tensor, y: torch.Tensor, yaw: torch.Tensor) -> torch.Tensor:
-        """Distance [m] from each car to its closest unfinished neighbor (999 if there is none).
+        """Distance [m] from each car to its closest neighbor that still matters (999 if there is none).
 
         Inputs and output have shape (..., E, A); leading dimensions can hold several points in time.
         """
         clearance = pairwise_obb_clearance(x, y, yaw, self.cfg.car_half_length, self.cfg.car_half_width)
-        eye = torch.eye(self._num_cars, dtype=torch.bool, device=self.device)
-        inactive = self.finished.unsqueeze(2) | self.finished.unsqueeze(1)
-        return clearance.masked_fill(eye | inactive, 999.0).amin(dim=-1)
+        return clearance.masked_fill(self._ignored_pairs(), 999.0).amin(dim=-1)
 
     def _touched_between_steps(self) -> torch.Tensor:
         """Which cars touched another one at a physics step since the last control step, shape (E, A).
@@ -264,40 +305,33 @@ class IntersectionMarlEnv(DirectMARLEnv):
     def _apply_action(self) -> None:
         if self._num_cars > 1:
             self._substep_poses.append(torch.stack([_read_root_pose(car) for car in self.cars], dim=1))
+        if self._substep % self.cfg.steer_interval == 0:
+            self._update_low_level_targets()
+            self._write_targets()
+        self._substep += 1
 
+    def _write_targets(self) -> None:
         l_wb = self.cfg.wheelbase
         l_tw = self.cfg.track_width
-        r_w = self.cfg.wheel_radius
+        tan_d = torch.tan(self.cmd_steer * self.cfg.max_steer_rad)
+
+        # Exact branch-free Ackermann front-wheel angles
+        delta_fl = torch.atan2(l_wb * tan_d, l_wb - 0.5 * l_tw * tan_d)
+        delta_fr = torch.atan2(l_wb * tan_d, l_wb + 0.5 * l_tw * tan_d)
+        steer_targets = torch.stack([delta_fl, delta_fr], dim=-1)
+
+        # Differential angular velocities matching each wheel's ICR path radius
+        kappa = tan_d / l_wb
+        scale_rl = 1.0 - 0.5 * l_tw * kappa
+        scale_rr = 1.0 + 0.5 * l_tw * kappa
+        scale_fl = torch.sqrt(scale_rl * scale_rl + (l_wb * kappa) ** 2)
+        scale_fr = torch.sqrt(scale_rr * scale_rr + (l_wb * kappa) ** 2)
+        wheel_speed = (self.target_speed / self.cfg.wheel_radius).unsqueeze(-1)
+        wheel_targets = wheel_speed * torch.stack([scale_fl, scale_fr, scale_rl, scale_rr], dim=-1)
 
         for i, car in enumerate(self.cars):
-            delta = self.cmd_steer[:, i] * self.cfg.max_steer_rad
-            tan_d = torch.tan(delta)
-
-            # Exact branch-free Ackermann front-wheel angles
-            delta_fl = torch.atan2(l_wb * tan_d, l_wb - 0.5 * l_tw * tan_d)
-            delta_fr = torch.atan2(l_wb * tan_d, l_wb + 0.5 * l_tw * tan_d)
-            steer_targets = torch.stack([delta_fl, delta_fr], dim=-1)
-
-            # Differential angular velocities matching each wheel's ICR path radius
-            kappa = tan_d / l_wb
-            v_cmd = self.target_speed[:, i]
-            scale_rl = 1.0 - 0.5 * l_tw * kappa
-            scale_rr = 1.0 + 0.5 * l_tw * kappa
-            scale_fl = torch.sqrt(scale_rl * scale_rl + (l_wb * kappa) ** 2)
-            scale_fr = torch.sqrt(scale_rr * scale_rr + (l_wb * kappa) ** 2)
-
-            wheel_targets = torch.stack(
-                [
-                    (v_cmd / r_w) * scale_fl,
-                    (v_cmd / r_w) * scale_fr,
-                    (v_cmd / r_w) * scale_rl,
-                    (v_cmd / r_w) * scale_rr,
-                ],
-                dim=-1,
-            )
-
-            car.set_joint_position_target_index(target=steer_targets, joint_ids=self._steer_ids)
-            car.set_joint_velocity_target_index(target=wheel_targets, joint_ids=self._wheel_ids)
+            car.set_joint_position_target_index(target=steer_targets[:, i], joint_ids=self._steer_ids)
+            car.set_joint_velocity_target_index(target=wheel_targets[:, i], joint_ids=self._wheel_ids)
 
     # ------------------------------------------------------------------
     # State Extraction, Route Projection & Collision Check
@@ -334,7 +368,8 @@ class IntersectionMarlEnv(DirectMARLEnv):
         # of the step, because the smoothed acceleration above overstates the energy of jerky driving.
         mean_speed = 0.5 * (self.prev_v_long + self._v_long)
         power_kw = compute_vt_cpem_power_kw(mean_speed, raw_accel, self.eco_cfg)
-        self.episode_energy_wh += power_kw * (self.dt_ctrl / 3.6) * (~self.finished).float()
+        self.step_energy_wh = power_kw * (self.dt_ctrl / 3.6)
+        self.episode_energy_wh += self.step_energy_wh * (~self.finished).float()
 
         # Analytical route projection
         self._proj = self.road.project(self._x, self._y, self._yaw, self.approach_ids, self.maneuver_ids)
@@ -348,7 +383,7 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self._min_clearance = self._car_clearance(self._x, self._y, self._yaw)
         self._collided = self._touched_between_steps() | (self._min_clearance < self.cfg.collision_margin_m)
 
-        self._lidar_norm = self.lidar.scan(self._x, self._y, self._yaw, self.finished)
+        self._lidar_norm = self.lidar.scan(self._x, self._y, self._yaw, self._left_scene())
         self._update_predicted_risk()
         self.ep_cte_sum += torch.abs(self._proj["cross_track_err"]) * (~self.finished).float()
         self.ep_speed_sum += self._v_long * (~self.finished).float()
@@ -551,6 +586,15 @@ class IntersectionMarlEnv(DirectMARLEnv):
 
         return {name: total[:, i] for i, name in enumerate(self.agent_names)}
 
+    def _uniform(self, low: float, high: float, *shape: int) -> torch.Tensor:
+        return torch.empty(shape, device=self.device).uniform_(low, high)
+
+    def _sample_start(self, n: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Draw maneuver (0=straight, 1=right, 2=left), start position on the approach lane and speed, each (n, A)."""
+        maneuvers = torch.randint(0, 3, (n, self._num_cars), device=self.device)
+        s_offsets = self._uniform(*self.cfg.spawn_offset_range, n, self._num_cars)
+        return maneuvers, s_offsets, self._uniform(*self.cfg.init_speed_range, n, self._num_cars)
+
     def _reset_idx(self, env_ids: Sequence[int] | None):
         if env_ids is None:
             env_ids = self.cars[0]._ALL_INDICES
@@ -601,20 +645,9 @@ class IntersectionMarlEnv(DirectMARLEnv):
         n_reset = len(env_ids_t)
         env_origins = self.scene.env_origins[env_ids_t]
 
-        # Assign distinct approaches (0..3) and randomized maneuvers (0=straight, 1=right, 2=left)
-        for i in range(self._num_cars):
-            self.approach_ids[env_ids_t, i] = i % 4
-        self.maneuver_ids[env_ids_t] = torch.randint(0, 3, (n_reset, self._num_cars), device=self.device)
-
-        lo_off, hi_off = self.cfg.spawn_offset_range
-        s_offsets = torch.empty((n_reset, self._num_cars), device=self.device).uniform_(lo_off, hi_off)
-        # Stagger second wave cleanly if num_agents > 4
-        for i in range(self._num_cars):
-            if i >= 4:
-                s_offsets[:, i] -= 14.0
-
-        lo_v, hi_v = self.cfg.init_speed_range
-        init_speeds = torch.empty((n_reset, self._num_cars), device=self.device).uniform_(lo_v, hi_v)
+        # Cars are spread over the approaches (0..3); see _sample_start for the rest
+        self.approach_ids[env_ids_t] = torch.arange(self._num_cars, device=self.device) % 4
+        self.maneuver_ids[env_ids_t], s_offsets, init_speeds = self._sample_start(n_reset)
 
         spawn_x, spawn_y, spawn_yaw = self.road.get_spawn_pose(self.approach_ids[env_ids_t], s_offsets)
         zeros = torch.zeros(n_reset, device=self.device)
@@ -673,5 +706,5 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self.ep_speed_sum[env_ids_t] = 0.0
         self.ep_steps[env_ids_t] = 0.0
         self.ep_active_steps[env_ids_t] = 0.0
-        self._lidar_norm = self.lidar.scan(self._x, self._y, self._yaw, self.finished)
+        self._lidar_norm = self.lidar.scan(self._x, self._y, self._yaw, self._left_scene())
         self._update_predicted_risk()

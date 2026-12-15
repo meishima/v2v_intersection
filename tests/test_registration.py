@@ -30,6 +30,11 @@ def test_task_registrations():
             "env_cfg_entry_point": "v2v_intersection.tasks.intersection_marl_direct.env_cfg:Intersection4CarEnvCfg",
             "default_agent": "skrl",
         },
+        "V2vIntersection-EightCar-Direct": {
+            "entry_point": "v2v_intersection.tasks.intersection_marl_direct.env_8car:Intersection8CarEnv",
+            "env_cfg_entry_point": "v2v_intersection.tasks.intersection_marl_direct.env_cfg:Intersection8CarEnvCfg",
+            "default_agent": "skrl",
+        },
     }
 
     for task_id, expected_values in expected.items():

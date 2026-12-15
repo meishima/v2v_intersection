@@ -2,12 +2,15 @@
 
 Examples:
     python scripts/evaluate.py --checkpoint logs/skrl/v2v_intersection_mappo/<RUN>/checkpoints/agent_<STEP>.pt
-    python scripts/evaluate.py --checkpoint light:60 <CHECKPOINT> --output results.json
+    python scripts/evaluate.py --checkpoint light:60 <CHECKPT> --output results.json
+    python scripts/evaluate.py --task V2vIntersection-EightCar-Direct --checkpoint light:60 <CHECKPT> safe:<CHECKPT>
 
 Besides checkpoint paths, --checkpoint accepts:
     light:<cycle>   fixed-time traffic light, opposite roads green together, cycle length in seconds
     split:<cycle>   fixed-time traffic light, one road green at a time
     const:<value>   constant throttle between -1 and 1
+    random          reckless drivers with random throttle, to test the fail-safe
+    safe:<any>      any of the above with the fail-safe switched on (8-car task only)
 
 Counts exactly one episode per environment and seed, so short failed episodes are not over-represented.
 """
@@ -32,6 +35,7 @@ from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
 import v2v_intersection.tasks  # noqa: F401
 from v2v_intersection.tasks.intersection_marl_direct.eco_metrics import speed_change_energy_wh
+from v2v_intersection.tasks.intersection_marl_direct.shared_policy import SHARED_AGENT
 from v2v_intersection.tasks.intersection_marl_direct.traffic_light import SignalPlan, TrafficLightController
 
 WAITING_SPEED_MPS = 0.5  # slower cars count as waiting
@@ -46,13 +50,17 @@ class LearnedPolicy:
         self.actors = {}
         checkpoint = torch.load(path, map_location=env.device, weights_only=True)
         for name in env.agent_names:
-            weights = checkpoint[name]["policy"]
+            # Cars trained with train_shared.py all run copies of one network
+            saved = checkpoint.get(name) or checkpoint.get(SHARED_AGENT)
+            if saved is None:
+                raise SystemExit(f"{path}: contains no network for {name}")
+            weights = saved["policy"]
             layers = [(weights[f"net_container.{i}.weight"], weights[f"net_container.{i}.bias"]) for i in (0, 2, 4)]
             expected = (env.cfg.observation_spaces[name], env.cfg.action_spaces[name])
             found = (layers[0][0].shape[1], layers[-1][0].shape[0])
             if found != expected:
                 raise SystemExit(f"{path}: (observation, action) sizes {found} do not match the task's {expected}")
-            scaler = checkpoint[name]["observation_preprocessor"]
+            scaler = saved["observation_preprocessor"]
             self.actors[name] = (layers, scaler["running_mean"].float(), scaler["running_variance"].float())
 
     def __call__(self, obs: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
@@ -75,6 +83,21 @@ def constant_throttle(value: float, env) -> Controller:
     return lambda obs: actions
 
 
+def random_throttle(env, seed: int) -> Controller:
+    """Reckless drivers to test the fail-safe: each car picks a new random throttle about once per second."""
+    generator = torch.Generator(device=env.device).manual_seed(seed)
+    throttle = torch.zeros((env.num_envs, len(env.agent_names)), device=env.device)
+
+    def act(obs: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        draw = torch.rand((3, *throttle.shape), generator=generator, device=env.device)
+        # Twice as much throttle as brake, otherwise nobody ever arrives
+        new = torch.where(draw[1] < 0.67, draw[2], -draw[2])
+        throttle.copy_(torch.where(draw[0] < env.dt_ctrl, new, throttle))
+        return {name: throttle[:, i : i + 1] for i, name in enumerate(env.agent_names)}
+
+    return act
+
+
 def signal_plan(source: str) -> SignalPlan | None:
     """Parse light:<cycle> or split:<cycle>; None for every other source."""
     kind, _, cycle = source.partition(":")
@@ -92,6 +115,8 @@ def make_controller(source: str, env, seed: int) -> Controller:
         return TrafficLightController(env, plan, seed)
     if source.startswith("const:"):
         return constant_throttle(float(source.removeprefix("const:")), env)
+    if source == "random":
+        return random_throttle(env, seed)
     return LearnedPolicy(source, env)
 
 
@@ -104,7 +129,7 @@ def evaluate(env, controller: Controller, seed: int) -> dict[str, torch.Tensor]:
 
     raw = {key: zeros(n_e, dtype=torch.bool) for key in ("done", "collided", "offroad", "timeout")}
     raw["crossed"] = zeros(n_e, n_a, dtype=torch.bool)
-    raw.update({key: zeros(n_e, n_a) for key in ("travel_s", "wait_s", "energy_wh", "jerk")})
+    raw.update({key: zeros(n_e, n_a) for key in ("travel_s", "wait_s", "energy_wh", "jerk", "override_s")})
     original = env._get_dones
 
     def record():
@@ -116,6 +141,8 @@ def evaluate(env, controller: Controller, seed: int) -> dict[str, torch.Tensor]:
         raw["travel_s"] += dt * driving
         raw["wait_s"] += dt * (driving & (env._v_long.abs() < WAITING_SPEED_MPS))
         raw["jerk"] += dt * driving * env.step_jerk.abs()
+        if hasattr(env, "overridden"):
+            raw["override_s"] += dt * (driving & env.overridden)
         # Cars leave at different speeds, so charge everyone for getting back to the speed limit
         energy = env.episode_energy_wh + speed_change_energy_wh(env._v_long, env.cfg.max_speed_mps, env.eco_cfg)
         raw["energy_wh"] = torch.where(driving & env.just_finished, energy, raw["energy_wh"])
@@ -153,7 +180,7 @@ def summarize(raw: dict[str, torch.Tensor]) -> dict[str, float | None]:
         # Failed episodes end early, so the averages below only cover successful ones
         return values[success].float().mean().item() if success.any() else None
 
-    return {
+    summary = {
         "episodes": int(raw["done"].sum()),
         "all_cross_rate": success.float().mean().item(),
         "car_cross_rate": raw["crossed"].float().mean().item(),
@@ -166,6 +193,10 @@ def summarize(raw: dict[str, torch.Tensor]) -> dict[str, float | None]:
         "energy_wh_per_car": mean(raw["energy_wh"]),
         "mean_abs_jerk_mps3": mean(raw["jerk"]),
     }
+    if raw["override_s"].any():
+        summary["overridden_time_rate"] = (raw["override_s"].sum() / raw["travel_s"].sum()).item()
+        summary["cars_overridden_rate"] = (raw["override_s"] > 0.0).float().mean().item()
+    return summary
 
 
 def compare(raw: dict[str, torch.Tensor], reference: dict[str, torch.Tensor], samples: int = 2000) -> dict:
@@ -204,8 +235,8 @@ def main() -> None:
         env_cfg.sim.device = args.device
     plans = {source: plan for source in args.checkpoint if (plan := signal_plan(source)) is not None}
     for plan in plans.values():
-        # Leave enough time for a car that arrives just after its green ended
-        env_cfg.episode_length_s = max(env_cfg.episode_length_s, plan.cycle_s + 30.0)
+        # Leave enough time for a car that misses a green phase
+        env_cfg.episode_length_s = max(env_cfg.episode_length_s, 2.0 * plan.cycle_s + 40.0)
 
     raw = {}
     output: dict = {"seeds": args.seed, "episodes_per_seed": args.num_envs, "results": {}, "comparisons": []}
@@ -213,7 +244,12 @@ def main() -> None:
         env = gym.make(args.task, cfg=env_cfg)
         cleanup.callback(lambda: close_env(env))
         for source in args.checkpoint:
-            runs = [evaluate(env.unwrapped, make_controller(source, env.unwrapped, s), s) for s in args.seed]
+            driver = source.removeprefix("safe:")
+            if hasattr(env_cfg, "fail_safe"):
+                env.unwrapped.cfg.fail_safe = driver != source
+            elif driver != source:
+                raise SystemExit(f"{source}: {args.task} has no fail-safe")
+            runs = [evaluate(env.unwrapped, make_controller(driver, env.unwrapped, s), s) for s in args.seed]
             raw[source] = {key: torch.cat([run[key] for run in runs]) for key in runs[0]}
             output["results"][source] = summarize(raw[source])
             print(f"\n{source}")

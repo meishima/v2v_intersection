@@ -9,6 +9,7 @@ lights, sharing state over V2V. Built on Isaac Lab; the default physics backend 
 |---|---|---|---|
 | `V2vIntersection-Single-Direct` | 1 | throttle and steering | 66 |
 | `V2vIntersection-FourCar-Direct` | 4, one per approach | throttle | 81 |
+| `V2vIntersection-EightCar-Direct` | 8, two per approach, arriving at 40 to 50 km/h | throttle | 145 |
 
 `V2vIntersection-Balance-Marl-Cartpole-Direct` is the Isaac Lab template example, kept as an installation check.
 
@@ -16,6 +17,20 @@ In the 4-car task a Stanley controller steers, and a limiter caps speed before t
 `env_cfg.py`). The policy learns when to go and when to yield. Each car observes its own state, 16 LiDAR rays and up to
 four neighbors: position, velocity, heading, distance to the intersection and intended maneuver. It also sees the crash
 risk predicted over the next 4 s if it brakes, holds speed or accelerates (`_update_predicted_risk` in `env.py`).
+
+### Eight cars
+
+The first car on each road starts 140 to 160 m before the stop line, the second one 20 to 35 m behind it. 60% of the
+cars drive straight, 20% turn right and 20% turn left. The task differs from the 4-car task in three ways:
+
+- **One shared network.** Every car runs its own copy of the same network on its own observation, 10 times per second.
+  A car sees the others in a fixed order (same road, from the right, oncoming, from the left), so all roads look alike.
+- **Crossing order.** For every other car, the observation holds the distance to their shared conflict zone and the
+  predicted time between one car leaving it and the other arriving (`_update_time_gaps` in `env_8car.py`).
+- **Safety rules.** `fail_safe.py` can override the throttle at the last moment: give way at a conflict zone, keep a safe
+  distance, do not stop inside the intersection, and do not wait without a reason. They are off by default
+  (`env.fail_safe=True` turns them on) and assume that all V2V messages arrive on time and are correct. They are not a
+  guarantee: drivers that always use full throttle still crashed in about 1 of 2000 test episodes.
 
 ## Setup
 
@@ -40,6 +55,16 @@ uv run tensorboard --logdir logs/skrl
 uv run python scripts/evaluate.py --checkpoint logs/skrl/v2v_intersection_mappo/<RUN>/checkpoints/agent_<STEP>.pt
 ```
 
+The 8-car task has its own training script, because `isaaclab train` cannot share one network between cars. The second
+command continues a finished run with more weight on energy and with the safety rules in half of the environments:
+
+```bash
+uv run python scripts/train_shared.py --num_envs 512 --max_iterations 600
+uv run python scripts/train_shared.py --num_envs 512 --max_iterations 600 --checkpoint <CHECKPOINT> --noise 0.12 \
+    env.fail_safe=True env.fail_safe_share=0.5 env.rew_energy=-0.6 env.rew_time=-0.1 \
+    agent.agent.learning_rate_scheduler_kwargs.kl_threshold=0.005
+```
+
 `best_agent.pt` is the checkpoint with the highest reward, which is not always the one with the fewest crashes. Compare a
 few checkpoints of a run, then confirm the chosen one with a different `--seed`.
 
@@ -54,14 +79,20 @@ time; the cycle length is in seconds. Both use 3 s of yellow and 2 s of red for 
 get identical episodes, and the comparison only uses episodes that both sides completed. Each seed adds 512 episodes
 (`--num_envs`), and all seeds are pooled. `results/traffic_light_benchmark.json` holds the results of the best 4-car model.
 
+For the 8-car task, add `--task V2vIntersection-EightCar-Direct`. There, `safe:<CHECKPOINT>` evaluates a checkpoint with
+the safety rules switched on, and `safe:random` tests the rules with reckless drivers. `results/eight_car_benchmark.json`
+holds the results of the best 8-car model.
+
 - **Drivers at the light** follow the Intelligent Driver Model with the default acceleration and braking of the SUMO
   traffic simulator (2.6 and 4.5 m/s²). They do not accelerate toward a red light, and left-turners wait for a gap in
   oncoming traffic. Physics, steering and corner speeds are the same as for the learned policy.
 - **Waiting** is time spent below 0.5 m/s.
 - **Energy** is net battery energy up to the goal, plus the energy to get back to 50 km/h. Without that addition, a car
   that leaves slowly would look more efficient than it is.
-- **Limits:** one car per road, so there are no queues, and cars start 28 to 38 m before the stop line at 4.5 to 8 m/s.
-  Most of the energy is then spent on speeding up, which no controller can avoid.
+- **Limits of the 4-car comparison:** one car per road, so there are no queues, and cars start 28 to 38 m before the stop
+  line at 4.5 to 8 m/s. Most of the energy is then spent on speeding up, which no controller can avoid.
+- **In the 8-car comparison** cars also follow the car in front, and left-turners that have passed the stop line wait in
+  front of the oncoming lane.
 
 `logs/` is ignored by git, so back up important checkpoints separately.
 
@@ -73,11 +104,13 @@ task; check out the matching commit to use them.
 - `src/v2v_intersection/assets`: car and intersection USD files, and the script that generates them
 - `src/v2v_intersection/tasks/intersection_marl_direct`
   - `env.py`, `env_cfg.py`: environment, rewards and settings
-  - `road_network.py`: routes; `collision.py`: car-to-car clearance; `lidar.py`: ray casting
+  - `env_8car.py`, `fail_safe.py`, `shared_policy.py`: 8-car task, its safety rules, and training with one shared network
+  - `road_network.py`: routes and conflict zones; `collision.py`: car-to-car clearance; `lidar.py`: ray casting
   - `traffic_light.py`: traffic light and rule-based drivers for the comparison
   - `eco_metrics.py`: EV battery power (VT-CPEM) and vehicle specific power
-  - `agents/skrl_mappo_cfg.yaml`: MAPPO hyperparameters
-- `scripts/evaluate.py`: evaluation; `scripts/test_ackermann_controller.py`: steering check;
+  - `agents/skrl_mappo_cfg.yaml`, `agents/skrl_mappo_shared_cfg.yaml`: MAPPO hyperparameters for 1 and 4 cars, for 8 cars
+- `scripts/evaluate.py`: evaluation; `scripts/train_shared.py`: training for the 8-car task;
+  `scripts/test_ackermann_controller.py`: steering check;
   `scripts/transfer_stage1_to_4car.py`: initialize 4-car actors from the single-car model
 
 ## Checks

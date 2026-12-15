@@ -13,6 +13,7 @@ from .build_assets import CHASSIS_Z
 ASSET_DATA_DIR = Path(__file__).resolve().parent / "data"
 ACKERMANN_CAR_USD = str(ASSET_DATA_DIR / "ackermann_car.usda")
 INTERSECTION_4WAY_USD = str(ASSET_DATA_DIR / "intersection_4way.usda")
+INTERSECTION_4WAY_LONG_USD = str(ASSET_DATA_DIR / "intersection_4way_long.usda")
 
 
 def make_ackermann_car_cfg(
@@ -48,8 +49,7 @@ def make_ackermann_car_cfg(
     )
 
 
-def make_intersection_visual_cfg(prim_path: str = "{ENV_REGEX_NS}/Intersection") -> AssetBaseCfg:
-    return AssetBaseCfg(
-        prim_path=prim_path,
-        spawn=sim_utils.UsdFileCfg(usd_path=INTERSECTION_4WAY_USD),
-    )
+def make_intersection_visual_cfg(
+    prim_path: str = "{ENV_REGEX_NS}/Intersection", usd_path: str = INTERSECTION_4WAY_USD
+) -> AssetBaseCfg:
+    return AssetBaseCfg(prim_path=prim_path, spawn=sim_utils.UsdFileCfg(usd_path=usd_path))

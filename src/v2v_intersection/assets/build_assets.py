@@ -3,6 +3,7 @@
 Produces:
   - src/v2v_intersection/assets/data/ackermann_car.usda
   - src/v2v_intersection/assets/data/intersection_4way.usda
+  - src/v2v_intersection/assets/data/intersection_4way_long.usda (long roads for the 8-car task)
 """
 
 from __future__ import annotations
@@ -188,12 +189,12 @@ def build_ackermann_car(output_path: Path) -> None:
     print(f"Wrote {output_path}")
 
 
-def build_intersection_4way(output_path: Path) -> None:
+def build_intersection_4way(output_path: Path, arm_span: float = 100.0) -> None:
     """Create a visual-only 4-way urban intersection overlay (zero collision seams).
 
     Road dimensions match road_network.py:
       - Lane width: 3.5 m (2 lanes per road -> 7.0 m road width)
-      - Arm half-length: 50.0 m (100 m x 100 m footprint)
+      - Arm half-length: arm_span / 2
       - Stop lines / conflict boundary: +/- 7.0 m from origin
     """
     stage = Usd.Stage.CreateNew(str(output_path))
@@ -220,7 +221,6 @@ def build_intersection_4way(output_path: Path) -> None:
     white = (0.92, 0.92, 0.92)
     curb = (0.35, 0.37, 0.39)
 
-    arm_span = 100.0
     road_w = 7.0
     conflict_b = 7.0
 
@@ -259,3 +259,4 @@ if __name__ == "__main__":
     ASSET_DIR.mkdir(parents=True, exist_ok=True)
     build_ackermann_car(ASSET_DIR / "ackermann_car.usda")
     build_intersection_4way(ASSET_DIR / "intersection_4way.usda")
+    build_intersection_4way(ASSET_DIR / "intersection_4way_long.usda", arm_span=430.0)
