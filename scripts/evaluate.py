@@ -95,7 +95,7 @@ def evaluate(env, policy: Policy, seed: int) -> dict[str, float]:
     finally:
         env._get_dones = original
 
-    success = crossed.all(dim=1)
+    success = crossed.all(dim=1) & ~collided
     return {
         "episodes": int(done.sum()),
         "all_cross_rate": success.float().mean().item(),

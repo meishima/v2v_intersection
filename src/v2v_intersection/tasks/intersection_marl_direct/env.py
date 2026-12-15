@@ -19,16 +19,20 @@ if TYPE_CHECKING:
     from .env_cfg import IntersectionMarlEnvCfg
 
 
+def _read_root_pose(car) -> torch.Tensor:
+    """Read pose[N,7] across Isaac Lab 3.0 backend data wrappers."""
+    data = car.data
+    if hasattr(data, "root_pose_w"):
+        return data.root_pose_w.torch
+    if hasattr(data, "root_link_pose_w"):
+        return data.root_link_pose_w.torch
+    return torch.cat([data.root_pos_w.torch, data.root_quat_w.torch], dim=-1)
+
+
 def _read_root_pose_vel(car) -> tuple[torch.Tensor, torch.Tensor]:
     """Read (pose[N,7], vel[N,6]) across Isaac Lab 3.0 backend data wrappers."""
     data = car.data
-    if hasattr(data, "root_pose_w"):
-        pose = data.root_pose_w.torch
-    elif hasattr(data, "root_link_pose_w"):
-        pose = data.root_link_pose_w.torch
-    else:
-        pose = torch.cat([data.root_pos_w.torch, data.root_quat_w.torch], dim=-1)
-
+    pose = _read_root_pose(car)
     if hasattr(data, "root_vel_w"):
         vel = data.root_vel_w.torch
     elif hasattr(data, "root_link_vel_w"):
@@ -136,6 +140,8 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self._vy_w = torch.zeros((n_e, n_a), device=self.device)
         self._min_clearance = torch.full((n_e, n_a), 999.0, device=self.device)
         self._collided = torch.zeros((n_e, n_a), dtype=torch.bool, device=self.device)
+        # Car poses at each physics step since the last control step, see _touched_between_steps
+        self._substep_poses: list[torch.Tensor] = []
         self._offroad = torch.zeros((n_e, n_a), dtype=torch.bool, device=self.device)
         self._proj: dict[str, torch.Tensor] = {}
 
@@ -145,6 +151,7 @@ class IntersectionMarlEnv(DirectMARLEnv):
     def _pre_physics_step(self, actions: dict[str, torch.Tensor]) -> None:
         self.prev_cmd_steer.copy_(self.cmd_steer)
         self.prev_cmd_accel.copy_(self.cmd_accel)
+        self._substep_poses.clear()
         proj = self._proj
 
         for i, name in enumerate(self.agent_names):
@@ -229,7 +236,35 @@ class IntersectionMarlEnv(DirectMARLEnv):
             risk = torch.clamp(1.0 - clearance / self.cfg.safe_clearance_m, 0.0, 1.0) * urgency
             self._risk[..., p] = risk.amax(dim=-1).masked_fill(ignore, 0.0).amax(dim=-1)
 
+    def _car_clearance(self, x: torch.Tensor, y: torch.Tensor, yaw: torch.Tensor) -> torch.Tensor:
+        """Distance [m] from each car to its closest unfinished neighbor (999 if there is none).
+
+        Inputs and output have shape (..., E, A); leading dimensions can hold several points in time.
+        """
+        clearance = pairwise_obb_clearance(x, y, yaw, self.cfg.car_half_length, self.cfg.car_half_width)
+        eye = torch.eye(self._num_cars, dtype=torch.bool, device=self.device)
+        inactive = self.finished.unsqueeze(2) | self.finished.unsqueeze(1)
+        return clearance.masked_fill(eye | inactive, 999.0).amin(dim=-1)
+
+    def _touched_between_steps(self) -> torch.Tensor:
+        """Which cars touched another one at a physics step since the last control step, shape (E, A).
+
+        Fast cars can touch and bounce apart within one control step, so checking only the pose at
+        the end of it misses crashes.
+        """
+        if len(self._substep_poses) < 2:
+            return torch.zeros_like(self._collided)
+        # The first pose was already checked at the previous control step (or is the spawn pose)
+        poses = torch.stack(self._substep_poses[1:])  # (T, E, A, 7)
+        yaw = euler_xyz_from_quat(poses[..., 3:7].reshape(-1, 4))[2].view(poses.shape[:-1])
+        # World coordinates are fine here: cars are only compared within their own environment
+        clearance = self._car_clearance(poses[..., 0], poses[..., 1], yaw)
+        return torch.any(clearance < self.cfg.collision_margin_m, dim=0)
+
     def _apply_action(self) -> None:
+        if self._num_cars > 1:
+            self._substep_poses.append(torch.stack([_read_root_pose(car) for car in self.cars], dim=1))
+
         l_wb = self.cfg.wheelbase
         l_tw = self.cfg.track_width
         r_w = self.cfg.wheel_radius
@@ -307,20 +342,8 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self.finished = self.finished | newly_done
 
         # Vehicle-to-vehicle clearance & collision detection on exact car rectangles
-        self._min_clearance.fill_(999.0)
-        self._collided.fill_(False)
-        if self._num_cars > 1:
-            clearance = pairwise_obb_clearance(
-                self._x, self._y, self._yaw, self.cfg.car_half_length, self.cfg.car_half_width
-            )
-
-            # Ignore self-pairs and already-finished vehicles
-            eye = torch.eye(self._num_cars, dtype=torch.bool, device=self.device).unsqueeze(0)
-            inactive = self.finished.unsqueeze(2) | self.finished.unsqueeze(1)
-            clearance = clearance.masked_fill(eye | inactive, 999.0)
-
-            self._min_clearance = clearance.amin(dim=-1)
-            self._collided = (~self.finished) & (self._min_clearance < self.cfg.collision_margin_m)
+        self._min_clearance = self._car_clearance(self._x, self._y, self._yaw)
+        self._collided = self._touched_between_steps() | (self._min_clearance < self.cfg.collision_margin_m)
 
         self._lidar_norm = self.lidar.scan(self._x, self._y, self._yaw, self.finished)
         self._update_predicted_risk()
@@ -534,10 +557,11 @@ class IntersectionMarlEnv(DirectMARLEnv):
         if torch.any(completed):
             c_ids = env_ids_t[completed]
             steps = self.ep_active_steps[c_ids].clamp(min=1.0)
+            crashed = torch.any(self._collided[c_ids], dim=1)
             batch = {
                 "success_rate": self.finished[c_ids].float().mean().item(),
-                "all_cross_rate": torch.all(self.finished[c_ids], dim=1).float().mean().item(),
-                "collision_rate": torch.any(self._collided[c_ids], dim=1).float().mean().item(),
+                "all_cross_rate": (torch.all(self.finished[c_ids], dim=1) & ~crashed).float().mean().item(),
+                "collision_rate": crashed.float().mean().item(),
                 "offroad_rate": torch.any(self._offroad[c_ids], dim=1).float().mean().item(),
                 "mean_energy_wh": self.episode_energy_wh[c_ids].mean().item(),
                 "mean_cte_m": (self.ep_cte_sum[c_ids] / steps).mean().item(),

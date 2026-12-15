@@ -119,7 +119,7 @@ class IntersectionMarlEnvCfg(DirectMARLEnvCfg):
     v2v_range_m: float = 60.0
     car_half_length: float = 0.5 * CHASSIS_LENGTH
     car_half_width: float = 0.5 * CHASSIS_WIDTH
-    collision_margin_m: float = 0.05       # gap treated as contact (physics keeps touching cars apart)
+    collision_margin_m: float = 0.05       # a smaller gap counts as a crash, checked at every physics step
     # Crash prediction along planned routes (multi-car tasks only)
     predict_steps: int = 16                # 16 * 0.25 s = 4 s horizon
     predict_dt_s: float = 0.25

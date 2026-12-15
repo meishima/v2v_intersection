@@ -7,8 +7,8 @@ models:
     clip_actions: False
     clip_log_std: True
     min_log_std: -2.0
-    max_log_std: 0.0
-    initial_log_std: -0.5
+    max_log_std: -0.7      # std <= 0.5; it grew to 1.0 in long 4-car runs
+    initial_log_std: -0.8  # below the cap, where its gradient would vanish
     network:
       - name: net
         input: OBSERVATIONS
@@ -51,7 +51,7 @@ agent:
   ratio_clip: 0.2
   value_clip: 0.2
   clip_predicted_values: True
-  entropy_loss_scale: 0.001
+  entropy_loss_scale: 0.0
   value_loss_scale: 1.0
   kl_threshold: 0.0
   rewards_shaper_scale: 1.0
