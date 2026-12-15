@@ -8,13 +8,14 @@ lights, sharing state over V2V. Built on Isaac Lab; the default physics backend 
 | Task | Cars | Policy controls | Observation |
 |---|---|---|---|
 | `V2vIntersection-Single-Direct` | 1 | throttle and steering | 66 |
-| `V2vIntersection-FourCar-Direct` | 4, one per approach | throttle | 78 |
+| `V2vIntersection-FourCar-Direct` | 4, one per approach | throttle | 81 |
 
 `V2vIntersection-Balance-Marl-Cartpole-Direct` is the Isaac Lab template example, kept as an installation check.
 
 In the 4-car task a Stanley controller steers, and a limiter caps speed before turns (`corner_lat_accel` in
 `env_cfg.py`). The policy learns when to go and when to yield. Each car observes its own state, 16 LiDAR rays and up to
-four neighbors: position, velocity, heading, distance to the intersection and intended maneuver.
+four neighbors: position, velocity, heading, distance to the intersection and intended maneuver. It also sees the crash
+risk predicted over the next 4 s if it brakes, holds speed or accelerates (`_update_predicted_risk` in `env.py`).
 
 ## Setup
 
@@ -41,7 +42,8 @@ uv run python scripts/evaluate.py --checkpoint logs/skrl/v2v_intersection_mappo/
 
 `logs/` is ignored by git, so back up important checkpoints separately.
 
-Four-car checkpoints from before 15 December 2026 use 66 inputs and do not load in the current task.
+Four-car checkpoints with 66 inputs (6 December 2026) or 78 inputs (run `2026-12-15_19-11-51`) do not load in the current
+task; check out the matching commit to use them.
 
 ## Layout
 

@@ -10,7 +10,7 @@ import torch
 from isaaclab.envs import DirectMARLEnv
 from isaaclab.utils.math import euler_xyz_from_quat, quat_from_euler_xyz
 
-from .collision import pairwise_obb_clearance
+from .collision import obb_clearance, pairwise_obb_clearance
 from .eco_metrics import EcoModelCfg, compute_vt_cpem_power_kw
 from .lidar import VectorizedLidar2D
 from .road_network import IntersectionRoadNetwork, RoadGeometryCfg, wrap_angle
@@ -53,6 +53,7 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self.cars = [self.scene[name] for name in self.agent_names]
         self.road = IntersectionRoadNetwork(RoadGeometryCfg(), device=self.device)
         self.eco_cfg = EcoModelCfg()
+        self._hold_idx = list(self.cfg.predict_accels).index(0.0)
         # Turn radius per maneuver (straight, right, left)
         self._turn_radius = torch.tensor(
             [1.0e6, self.road.cfg.right_radius, self.road.cfg.left_radius], device=self.device
@@ -116,6 +117,8 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self.step_jerk = torch.zeros((n_e, n_a), dtype=torch.float32, device=self.device)
 
         self._lidar_norm = torch.ones((n_e, n_a, self.cfg.num_lidar_rays), device=self.device)
+        # Predicted crash risk per car for each entry of cfg.predict_accels
+        self._risk = torch.zeros((n_e, n_a, len(self.cfg.predict_accels)), device=self.device)
         self.ep_cte_sum = torch.zeros((n_e, n_a), device=self.device)
         self.ep_speed_sum = torch.zeros((n_e, n_a), device=self.device)
         self.ep_steps = torch.zeros(n_e, device=self.device)
@@ -172,19 +175,59 @@ class IntersectionMarlEnv(DirectMARLEnv):
                 max=self.cfg.max_speed_mps,
             )
             if self.cfg.use_stanley_steering:
-                self.target_speed[:, i] = torch.minimum(self.target_speed[:, i], self._corner_speed_limit(i))
+                self.target_speed[:, i] = torch.minimum(
+                    self.target_speed[:, i], self._corner_speed_limit(proj["progress_s"][:, i], self.maneuver_ids[:, i])
+                )
             self.cmd_steer[:, i] = torch.where(self.finished[:, i], torch.zeros_like(s_norm), s_norm)
         self.ctrl_jerk = (self.cmd_accel - self.prev_cmd_accel) / self.dt_ctrl
 
-    def _corner_speed_limit(self, i: int) -> torch.Tensor:
-        """Highest speed [m/s] from which car i can still brake to a safe turning speed."""
-        proj = self._proj
-        radius = self._turn_radius[self.maneuver_ids[:, i]]
-        v_turn_sq = self.cfg.corner_lat_accel * radius
-        dist = torch.clamp(proj["dist_to_conflict"][:, i] - self.cfg.corner_brake_margin_m, min=0.0)
+    def _corner_speed_limit(self, progress_s: torch.Tensor, maneuver_ids: torch.Tensor) -> torch.Tensor:
+        """Highest speed [m/s] from which a car can still brake to a safe turning speed."""
+        v_turn_sq = self.cfg.corner_lat_accel * self._turn_radius[maneuver_ids]
+        dist = torch.clamp(self.road.entry_len - progress_s - self.cfg.corner_brake_margin_m, min=0.0)
         limit = torch.sqrt(v_turn_sq + 2.0 * self.cfg.corner_brake_decel * dist)
-        past_turn = (proj["dist_to_conflict"][:, i] < 0.0) & (~proj["in_conflict"][:, i])
+        past_turn = progress_s > self.road.entry_len + self.road.mid_len[maneuver_ids]
         return torch.where(past_turn, torch.full_like(limit, self.cfg.max_speed_mps), limit)
+
+    def _rollout(self, accel: float) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Predict every car's pose along its route at constant acceleration, each (E, A, T)."""
+        s = self._proj["progress_s"]
+        v = torch.clamp(self._v_long, min=0.0)
+        dt = self.cfg.predict_dt_s
+        progress = []
+        for _ in range(self.cfg.predict_steps):
+            v_next = torch.clamp(v + accel * dt, 0.0, self.cfg.max_speed_mps)
+            if self.cfg.use_stanley_steering:
+                v_next = torch.minimum(v_next, self._corner_speed_limit(s, self.maneuver_ids))
+            s = s + 0.5 * (v + v_next) * dt
+            v = v_next
+            progress.append(s)
+        return self.road.pose_at(
+            torch.stack(progress, dim=-1), self.approach_ids.unsqueeze(-1), self.maneuver_ids.unsqueeze(-1)
+        )
+
+    def _update_predicted_risk(self) -> None:
+        """Crash risk in [0, 1] per car if it brakes, holds speed or accelerates while others hold speed.
+
+        Uses only data the cars broadcast (position, speed, maneuver). Sooner conflicts count more.
+        """
+        if self._num_cars == 1:
+            return
+        others = self._rollout(0.0)
+        inactive = self.finished.unsqueeze(2) | self.finished.unsqueeze(1)
+        ignore = inactive | torch.eye(self._num_cars, dtype=torch.bool, device=self.device)
+        steps = torch.arange(1, self.cfg.predict_steps + 1, device=self.device)
+        urgency = 1.0 - (steps - 1) / self.cfg.predict_steps
+        for p, accel in enumerate(self.cfg.predict_accels):
+            ego = others if accel == 0.0 else self._rollout(accel)
+            clearance = obb_clearance(
+                tuple(q.unsqueeze(2) for q in ego),
+                tuple(q.unsqueeze(1) for q in others),
+                self.cfg.car_half_length,
+                self.cfg.car_half_width,
+            )  # (E, A, A, T)
+            risk = torch.clamp(1.0 - clearance / self.cfg.safe_clearance_m, 0.0, 1.0) * urgency
+            self._risk[..., p] = risk.amax(dim=-1).masked_fill(ignore, 0.0).amax(dim=-1)
 
     def _apply_action(self) -> None:
         l_wb = self.cfg.wheelbase
@@ -280,6 +323,7 @@ class IntersectionMarlEnv(DirectMARLEnv):
             self._collided = (~self.finished) & (self._min_clearance < self.cfg.collision_margin_m)
 
         self._lidar_norm = self.lidar.scan(self._x, self._y, self._yaw, self.finished)
+        self._update_predicted_risk()
         self.ep_cte_sum += torch.abs(self._proj["cross_track_err"]) * (~self.finished).float()
         self.ep_speed_sum += self._v_long * (~self.finished).float()
         self.ep_steps += 1.0
@@ -387,6 +431,8 @@ class IntersectionMarlEnv(DirectMARLEnv):
             if self.cfg.v2v_share_intent:
                 # Appended last so the first 66 entries match the single-car observation
                 parts.append(neighbor_intent.reshape(self.num_envs, -1))
+            if self.cfg.observe_predicted_risk:
+                parts.append(self._risk[:, i, :])
             obs_dict[name] = torch.cat(parts, dim=-1)
         # skrl only logs single-element tensors; plain floats are silently dropped
         self.extras["log"] = (
@@ -468,6 +514,7 @@ class IntersectionMarlEnv(DirectMARLEnv):
             + self.cfg.rew_time_penalty
             + self.cfg.rew_stall_penalty * stalled
             + self.cfg.rew_near_miss_penalty * near_miss
+            + self.cfg.rew_predicted_risk_penalty * self._risk[..., self._hold_idx]
         )
         total = rew_dense + rew_events
 
@@ -600,3 +647,4 @@ class IntersectionMarlEnv(DirectMARLEnv):
         self.ep_steps[env_ids_t] = 0.0
         self.ep_active_steps[env_ids_t] = 0.0
         self._lidar_norm = self.lidar.scan(self._x, self._y, self._yaw, self.finished)
+        self._update_predicted_risk()

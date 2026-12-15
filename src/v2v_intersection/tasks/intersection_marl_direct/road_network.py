@@ -225,6 +225,30 @@ class IntersectionRoadNetwork:
             "path_curvature": curvature,
         }
     
+    def pose_at(
+        self, s: torch.Tensor, approach_ids: torch.Tensor, maneuver_ids: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Return (x, y, yaw) on the route centerline at arc-length s (inverse of project)."""
+        d, b = self.cfg.lane_offset, self.cfg.conflict_boundary
+        r_right, r_left = self.cfg.right_radius, self.cfg.left_radius
+        in_arc = torch.minimum(torch.clamp(s - self.entry_len, min=0.0), self.mid_len[maneuver_ids])
+        after = torch.clamp(s - self.entry_len - self.mid_len[maneuver_ids], min=0.0)
+        before = torch.clamp(s, max=self.entry_len) - self.cfg.arm_length
+        is_right, is_left = maneuver_ids == 1, maneuver_ids == 2
+
+        ang_r, ang_l = in_arc / r_right, in_arc / r_left
+        x_right = b - r_right * torch.cos(ang_r) + after
+        y_right = before + r_right * torch.sin(ang_r)
+        x_left = -b + r_left * torch.cos(ang_l) - after
+        y_left = before + r_left * torch.sin(ang_l)
+        xl = torch.where(is_right, x_right, torch.where(is_left, x_left, torch.full_like(s, d)))
+        yl = torch.where(is_right, y_right, torch.where(is_left, y_left, before + in_arc + after))
+        turn = torch.where(is_right, -ang_r, torch.where(is_left, ang_l, torch.zeros_like(s)))
+
+        c, sn = self.cos_phi[approach_ids], self.sin_phi[approach_ids]
+        yaw = wrap_angle(0.5 * math.pi + turn + self.approach_phi[approach_ids])
+        return c * xl - sn * yl, sn * xl + c * yl, yaw
+
     def curvature_at(self, s: torch.Tensor, maneuver_ids: torch.Tensor) -> torch.Tensor:
         """Return analytical route curvature [1/m] at arbitrary arc-length s."""
         in_arc = (s >= self.entry_len) & (s <= (self.entry_len + self.mid_len[maneuver_ids]))

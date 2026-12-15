@@ -92,7 +92,7 @@ NUM_LIDAR_RAYS = 16
 K_NEIGHBORS = 4
 SINGLE_AGENT_OBS_DIM = 15 + 3 + NUM_LIDAR_RAYS + K_NEIGHBORS * 8  # 66
 V2V_INTENT_DIM = K_NEIGHBORS * 3
-MULTI_AGENT_OBS_DIM = SINGLE_AGENT_OBS_DIM + V2V_INTENT_DIM  # 78
+MULTI_AGENT_OBS_DIM = SINGLE_AGENT_OBS_DIM + V2V_INTENT_DIM + 3  # 81 (last 3: predicted crash risk)
 PER_CAR_GLOBAL_STATE_DIM = 13
 
 
@@ -120,6 +120,11 @@ class IntersectionMarlEnvCfg(DirectMARLEnvCfg):
     car_half_length: float = 0.5 * CHASSIS_LENGTH
     car_half_width: float = 0.5 * CHASSIS_WIDTH
     collision_margin_m: float = 0.05       # gap treated as contact (physics keeps touching cars apart)
+    # Crash prediction along planned routes (multi-car tasks only)
+    predict_steps: int = 16                # 16 * 0.25 s = 4 s horizon
+    predict_dt_s: float = 0.25
+    predict_accels: tuple[float, ...] = (-4.0, 0.0, 3.0)  # ego options; must contain 0.0
+    observe_predicted_risk: bool = False   # adds one input per option
     v2v_share_intent: bool = False         # broadcast each neighbor's maneuver (adds K_NEIGHBORS * 3 inputs)
     safe_clearance_m: float = 1.5
     max_cross_track_err: float = 3.8
@@ -146,6 +151,7 @@ class IntersectionMarlEnvCfg(DirectMARLEnvCfg):
     rew_time_penalty: float = 0.0
     rew_stall_penalty: float = -0.10       # Only when stopped & clear of other cars
     rew_near_miss_penalty: float = -1.5
+    rew_predicted_risk_penalty: float = 0.0
     rew_collision_penalty: float = -60.0
     rew_offroad_penalty: float = -15.0
     use_stanley_steering: bool = False
@@ -176,6 +182,8 @@ class Intersection4CarEnvCfg(IntersectionMarlEnvCfg):
     possible_agents: list[str] = ["car_0", "car_1", "car_2", "car_3"]
     use_stanley_steering: bool = True
     v2v_share_intent: bool = True
+    observe_predicted_risk: bool = True
+    rew_predicted_risk_penalty: float = -1.0
     action_spaces: dict[str, int] = {f"car_{i}": 1 for i in range(4)}
     observation_spaces: dict[str, int] = {f"car_{i}": MULTI_AGENT_OBS_DIM for i in range(4)}
     state_space: int = 4 * PER_CAR_GLOBAL_STATE_DIM

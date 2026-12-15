@@ -49,3 +49,15 @@ def test_energy_model_signs():
     assert power[0] > 0.0  # accelerating draws energy
     assert power[1] < 0.0  # braking regenerates
     assert power[2].item() == pytest.approx(0.7)  # standing still only uses auxiliaries
+
+
+@pytest.mark.parametrize("maneuver", [0, 1, 2])
+def test_pose_at_inverts_project(maneuver):
+    road = IntersectionRoadNetwork(RoadGeometryCfg(), device="cpu")
+    s = torch.linspace(0.5, 83.5, 60).expand(4, -1)
+    approaches = torch.arange(4).unsqueeze(-1).expand_as(s)
+    maneuvers = torch.full_like(approaches, maneuver)
+    proj = road.project(*road.pose_at(s, approaches, maneuvers), approaches, maneuvers)
+    assert torch.allclose(proj["progress_s"], s, atol=1e-2)
+    assert torch.allclose(proj["cross_track_err"], torch.zeros_like(s), atol=1e-2)
+    assert torch.allclose(proj["heading_err"], torch.zeros_like(s), atol=1e-2)
