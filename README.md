@@ -68,6 +68,16 @@ uv run python scripts/train_shared.py --num_envs 512 --max_iterations 600 --chec
 `best_agent.pt` is the checkpoint with the highest reward, which is not always the one with the fewest crashes. Compare a
 few checkpoints of a run, then confirm the chosen one with a different `--seed`.
 
+## Watch it
+
+```bash
+uv run python scripts/play.py --checkpoint safe:<CHECKPOINT>
+```
+
+This opens a 3D window and plays one run after another in real time until the window is closed. Cars turn orange while a
+safety rule corrects their speed, and green once they have crossed. `--checkpoint` also accepts the baselines below, and
+`--speed 2` plays twice as fast.
+
 ## Compare with a traffic light
 
 ```bash
@@ -109,7 +119,7 @@ task; check out the matching commit to use them.
   - `traffic_light.py`: traffic light and rule-based drivers for the comparison
   - `eco_metrics.py`: EV battery power (VT-CPEM) and vehicle specific power
   - `agents/skrl_mappo_cfg.yaml`, `agents/skrl_mappo_shared_cfg.yaml`: MAPPO hyperparameters for 1 and 4 cars, for 8 cars
-- `scripts/evaluate.py`: evaluation; `scripts/train_shared.py`: training for the 8-car task;
+- `scripts/evaluate.py`: evaluation; `scripts/play.py`: 3D window; `scripts/train_shared.py`: training for the 8-car task;
   `scripts/test_ackermann_controller.py`: steering check;
   `scripts/transfer_stage1_to_4car.py`: initialize 4-car actors from the single-car model
 
