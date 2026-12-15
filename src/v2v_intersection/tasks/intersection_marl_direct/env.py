@@ -139,10 +139,22 @@ class IntersectionMarlEnv(DirectMARLEnv):
     def _pre_physics_step(self, actions: dict[str, torch.Tensor]) -> None:
         self.prev_cmd_steer.copy_(self.cmd_steer)
         self.prev_cmd_accel.copy_(self.cmd_accel)
+        proj = self._proj
+
         for i, name in enumerate(self.agent_names):
             act = torch.clamp(actions[name], -1.0, 1.0)
             a_norm = act[:, 0]
-            s_norm = act[:, 1]
+
+            if self.cfg.use_stanley_steering:
+                v = self._v_long[:, i]
+                cte = proj["cross_track_err"][:, i]
+                herr = proj["heading_err"][:, i]
+                curv = proj["path_curvature"][:, i]
+                delta_ff = torch.atan(self.cfg.wheelbase * curv)
+                delta_fb = -1.2 * herr - torch.atan2(1.8 * cte, v.clamp(min=1.5))
+                s_norm = torch.clamp((delta_ff + delta_fb) / self.cfg.max_steer_rad, -1.0, 1.0)
+            else:
+                s_norm = act[:, 1]
 
             a_cmd = torch.where(
                 a_norm >= 0.0,
@@ -364,7 +376,8 @@ class IntersectionMarlEnv(DirectMARLEnv):
                 [ego, maneuver_oh[:, i, :], self._lidar_norm[:, i, :], neighbor_feats.reshape(self.num_envs, -1)],
                 dim=-1,
             )
-        self.extras["log"] = {f"Episode/{k}": v for k, v in self._ema_metrics.items()}
+        # skrl only logs single-element tensors; plain floats are silently dropped
+        self.extras["log"] = {f"Episode/{k}": torch.tensor(v) for k, v in self._ema_metrics.items()}
         return obs_dict
 
     def _get_states(self) -> torch.Tensor:
@@ -407,6 +420,14 @@ class IntersectionMarlEnv(DirectMARLEnv):
             * torch.exp(-((proj["heading_err"] / 0.45) ** 2))
         )
 
+        all_just_finished = (torch.all(self.finished, dim=1) & torch.any(self.just_finished, dim=1)).float().unsqueeze(-1)
+        rew_events = (
+            self.cfg.rew_goal_bonus * self.just_finished.float()
+            + self.cfg.rew_team_finish_bonus * all_just_finished
+            + self.cfg.rew_collision_penalty * self._collided.float()
+            + self.cfg.rew_offroad_penalty * self._offroad.float()
+        )
+
         curv_ahead = torch.maximum(
             torch.abs(proj["path_curvature"]),
             torch.maximum(
@@ -432,11 +453,6 @@ class IntersectionMarlEnv(DirectMARLEnv):
             + self.cfg.rew_time_penalty
             + self.cfg.rew_stall_penalty * stalled
             + self.cfg.rew_near_miss_penalty * near_miss
-        )
-        rew_events = (
-            self.cfg.rew_goal_bonus * self.just_finished.float()
-            + self.cfg.rew_collision_penalty * self._collided.float()
-            + self.cfg.rew_offroad_penalty * self._offroad.float()
         )
         total = rew_dense + rew_events
 

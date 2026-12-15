@@ -123,6 +123,7 @@ class IntersectionMarlEnvCfg(DirectMARLEnvCfg):
     rew_progress: float = 1.5
     rew_lane_track: float = 0.35           # Speed-gated centerline + heading bonus
     rew_goal_bonus: float = 40.0
+    rew_team_finish_bonus: float = 20.0    # Shared bonus when all cars clear the intersection
     rew_cte_penalty: float = -0.10
     rew_heading_penalty: float = -0.10
     rew_lat_accel_penalty: float = -0.06
@@ -134,6 +135,7 @@ class IntersectionMarlEnvCfg(DirectMARLEnvCfg):
     rew_near_miss_penalty: float = -1.5
     rew_collision_penalty: float = -60.0
     rew_offroad_penalty: float = -15.0
+    use_stanley_steering: bool = False
 
     # Default (1-car İP2 setup)
     possible_agents: list[str] = ["car_0"]
@@ -154,11 +156,16 @@ class Intersection4CarEnvCfg(IntersectionMarlEnvCfg):
     """4-vehicle unsignalized intersection (one car per approach)."""
 
     possible_agents: list[str] = ["car_0", "car_1", "car_2", "car_3"]
-    action_spaces: dict[str, int] = {f"car_{i}": 2 for i in range(4)}
+    use_stanley_steering: bool = True
+    action_spaces: dict[str, int] = {f"car_{i}": 1 for i in range(4)}
     observation_spaces: dict[str, int] = {f"car_{i}": SINGLE_AGENT_OBS_DIM for i in range(4)}
     state_space: int = 4 * PER_CAR_GLOBAL_STATE_DIM
-    spawn_offset_range: tuple[float, float] = (0.0, 10.0)
 
+    spawn_offset_range: tuple[float, float] = (0.0, 10.0)
+    safe_clearance_m: float = 1.2
+    rew_offroad_penalty: float = -35.0
+    rew_steer_rate_penalty: float = 0.0
+    
     sim: SimulationCfg = SimulationCfg(
         dt=0.01,
         render_interval=5,
