@@ -15,7 +15,8 @@ The rules only step in when they have to:
   - Every car keeps enough distance to stop behind the car in front, also while merging into one lane. As in
     the RSS model (Shalev-Shwartz et al. 2017), the car in front may brake harder than the car behind.
 
-Limits: the rules assume that all messages arrive on time and are correct. They are also no proof of safety.
+Limits: the rules assume that messages are correct; faults.py describes what happens if they are late or
+missing. The rules are also no proof of safety.
 Each pair of cars is settled on its own, so a car that has to brake for a third one can still surprise the
 next. In tests this only happened with drivers that always use full throttle, in about 1 of 2000 episodes.
 """
@@ -48,8 +49,13 @@ class FailSafe:
     def __init__(self, env: Intersection8CarEnv, cfg: FailSafeCfg = FailSafeCfg()):
         self.env, self.cfg = env, cfg
 
-    def __call__(self, accel: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return the safe acceleration [m/s^2] for each car and whether a rule demands braking, (E, A)."""
+    def __call__(
+        self, accel: torch.Tensor, gives_way: torch.Tensor | None = None, goes: torch.Tensor | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return the safe acceleration [m/s^2] for each car and whether a rule demands braking, (E, A).
+
+        `gives_way` and `goes` set the order for pairs of cars that miss each other's messages, see faults.py.
+        """
         env, cfg = self.env, self.cfg
         speed = env._v_long.clamp(min=0.0)
         go = torch.where(speed < cfg.min_speed, accel.clamp(min=cfg.min_accel), accel)
@@ -71,6 +77,8 @@ class FailSafe:
 
         # The second car waits in front of all its zones, or if that is too late in front of this one
         waits = crossing & ~first & (lead.transpose(1, 2) < cfg.time_margin_s)
+        if gives_way is not None and goes is not None:
+            waits = (waits & ~goes) | (crossing & gives_way & ~committed.unsqueeze(2))
         stop_at = torch.where(committed.unsqueeze(2), env._to_enter, to_zone.unsqueeze(2))
         room = torch.where(waits, stop_at, torch.inf).amin(dim=2) - cfg.stop_buffer_m - rolling
         stop_speed = torch.sqrt(2.0 * cfg.planned_decel * room.clamp(min=0.0))

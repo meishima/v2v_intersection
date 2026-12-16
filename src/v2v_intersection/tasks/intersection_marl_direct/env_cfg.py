@@ -252,6 +252,11 @@ class Intersection8CarEnvCfg(IntersectionMarlEnvCfg):
     fail_safe: bool = False  # let the rules in fail_safe.py override the policy at the last moment
     fail_safe_share: float = 1.0  # share of the environments that use the rules; less than 1 only in training
 
+    # Answers to faults, see faults.py
+    v2v_predict: bool = True  # expect cars to drive on since their last message
+    v2v_silence_rules: bool = True  # agreed order for cars that miss each other's messages, needs `fail_safe`
+    lidar_backup: bool = True  # replace a dead LiDAR by the view expected from the map and the V2V data
+
     # Crash prediction: 6 s ahead
     predict_steps: int = 24
     predict_accels: tuple[float, ...] = EIGHT_CAR_PREDICT_ACCELS

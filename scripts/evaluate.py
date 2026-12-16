@@ -12,6 +12,9 @@ Besides checkpoint paths, --checkpoint accepts:
     random          reckless drivers with random throttle, to test the fail-safe
     safe:<any>      any of the above with the fail-safe switched on (8-car task only)
 
+--fault tests everything under one or more faults, for example --fault none loss=0.3,delay=0.1 brake=8
+(8-car task only, see FaultCfg in faults.py).
+
 Counts exactly one episode per environment and seed, so short failed episodes are not over-represented.
 """
 
@@ -19,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import itertools
 import json
 import sys
 from collections.abc import Callable
@@ -35,6 +39,7 @@ from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
 import v2v_intersection.tasks  # noqa: F401
 from v2v_intersection.tasks.intersection_marl_direct.eco_metrics import speed_change_energy_wh
+from v2v_intersection.tasks.intersection_marl_direct.faults import FaultCfg
 from v2v_intersection.tasks.intersection_marl_direct.shared_policy import SHARED_AGENT
 from v2v_intersection.tasks.intersection_marl_direct.traffic_light import SignalPlan, TrafficLightController
 
@@ -222,6 +227,7 @@ def main() -> None:
     parser.add_argument("--checkpoint", nargs="+", required=True, help="checkpoint paths and/or baselines, see above")
     parser.add_argument("--num_envs", type=int, default=512, help="number of evaluated episodes per seed")
     parser.add_argument("--seed", type=int, nargs="+", default=[123], help="one or more seeds; results are pooled")
+    parser.add_argument("--fault", nargs="+", default=["none"], help="faults to test, see above")
     parser.add_argument("--output", type=Path, help="optional JSON file for the results")
     add_launcher_args(parser)
     parser.set_defaults(device=None)
@@ -233,6 +239,12 @@ def main() -> None:
     env_cfg.seed = args.seed[0]
     if args.device is not None:
         env_cfg.sim.device = args.device
+    try:
+        faults = {text: FaultCfg.parse(text) for text in args.fault}
+    except ValueError as error:
+        raise SystemExit(f"--fault: {error}") from error
+    if not hasattr(env_cfg, "fail_safe") and any(cfg != FaultCfg() for cfg in faults.values()):
+        raise SystemExit(f"--fault: {args.task} has no faults")
     plans = {source: plan for source in args.checkpoint if (plan := signal_plan(source)) is not None}
     for plan in plans.values():
         # Leave enough time for a car that misses a green phase
@@ -243,28 +255,36 @@ def main() -> None:
     with launch_simulation(env_cfg, args), contextlib.ExitStack() as cleanup:
         env = gym.make(args.task, cfg=env_cfg)
         cleanup.callback(lambda: close_env(env))
-        for source in args.checkpoint:
+        for fault, source in itertools.product(args.fault, args.checkpoint):
             driver = source.removeprefix("safe:")
             if hasattr(env_cfg, "fail_safe"):
                 env.unwrapped.cfg.fail_safe = driver != source
             elif driver != source:
                 raise SystemExit(f"{source}: {args.task} has no fail-safe")
-            runs = [evaluate(env.unwrapped, make_controller(driver, env.unwrapped, s), s) for s in args.seed]
-            raw[source] = {key: torch.cat([run[key] for run in runs]) for key in runs[0]}
-            output["results"][source] = summarize(raw[source])
-            print(f"\n{source}")
-            for key, value in output["results"][source].items():
+            runs = []
+            for seed in args.seed:
+                if hasattr(env.unwrapped, "set_faults"):
+                    env.unwrapped.set_faults(faults[fault], seed)
+                runs.append(evaluate(env.unwrapped, make_controller(driver, env.unwrapped, seed), seed))
+            name = source if fault == "none" else f"{source} [{fault}]"
+            raw[fault, source] = {key: torch.cat([run[key] for run in runs]) for key in runs[0]}
+            output["results"][name] = summarize(raw[fault, source])
+            print(f"\n{name}")
+            for key, value in output["results"][name].items():
                 is_rate = key.endswith("_rate")
                 print(f"  {key:26s} {'n/a' if value is None else f'{value:.1%}' if is_rate else f'{value:.4g}'}")
 
-        for reference in plans:
-            for source in (s for s in raw if s not in plans):
-                result = compare(raw[source], raw[reference])
-                output["comparisons"].append({"source": source, "reference": reference, **result})
-                print(f"\n{source}\n  versus {reference}, on the {result['episodes']} episodes both completed")
-                for key in (k for k in result if k != "episodes"):
-                    c = result[key]
-                    print(f"  {key:26s} {c['change']:+.1%} (95% interval {c['low']:+.1%} to {c['high']:+.1%})")
+        for (fault, source), reference in itertools.product(raw, plans):
+            if source in plans:
+                continue
+            result = compare(raw[fault, source], raw[fault, reference])
+            entry = {"source": source, "reference": reference, **({} if fault == "none" else {"fault": fault})}
+            output["comparisons"].append({**entry, **result})
+            title = "" if fault == "none" else f" [{fault}]"
+            print(f"\n{source}{title}\n  versus {reference}, on the {result['episodes']} episodes both completed")
+            for key in (k for k in result if k != "episodes"):
+                c = result[key]
+                print(f"  {key:26s} {c['change']:+.1%} (95% interval {c['low']:+.1%} to {c['high']:+.1%})")
         if args.output:
             args.output.write_text(json.dumps(output, indent=2) + "\n")
 

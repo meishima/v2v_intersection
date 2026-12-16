@@ -29,8 +29,8 @@ cars drive straight, 20% turn right and 20% turn left. The task differs from the
   predicted time between one car leaving it and the other arriving (`_update_time_gaps` in `env_8car.py`).
 - **Safety rules.** `fail_safe.py` can override the throttle at the last moment: give way at a conflict zone, keep a safe
   distance, do not stop inside the intersection, and do not wait without a reason. They are off by default
-  (`env.fail_safe=True` turns them on) and assume that all V2V messages arrive on time and are correct. They are not a
-  guarantee: drivers that always use full throttle still crashed in about 1 of 2000 test episodes.
+  (`env.fail_safe=True` turns them on). For late or missing messages see [Faults](#faults-and-fail-safe-limits). They
+  assume that received messages are correct, and they are not a guarantee: drivers that always use full throttle still crashed in about 1 of 2000 test episodes.
 
 ## Setup
 
@@ -104,6 +104,54 @@ holds the results of the best 8-car model.
 - **In the 8-car comparison** cars also follow the car in front, and left-turners that have passed the stop line wait in
   front of the oncoming lane.
 
+## Faults and fail-safe limits
+
+`--fault` repeats an evaluation of the 8-car task under faults (`FaultCfg` in `faults.py`); a comma combines them:
+
+```bash
+uv run python scripts/evaluate.py --task V2vIntersection-EightCar-Direct --seed 6001 6002 \
+    --checkpoint safe:<CHECKPOINT> --fault none loss=0.7 delay=0.5 outage=4 silent lidar brake=8 loss=0.3,delay=0.1,brake=8
+```
+
+With faults, every car has its own picture of the traffic, built from the messages it received. The system answers
+faults in three ways, each with a switch in `env_cfg.py`:
+
+- `v2v_predict`: other cars are moved forward along their routes by the age of their last message.
+- `v2v_silence_rules`: an agreed order for cars that have not been heard for 1.5 s. A car that learns from the others
+  that it is not heard gives way to them, and a car that hears nobody gives way to everybody. The car behind a silent car
+  measures the distance with its LiDAR.
+- `lidar_backup`: a LiDAR that sees no road edge is broken; the expected view from map and V2V data replaces it.
+
+Best 8-car model with safety rules, 1024 new episodes per row (`results/eight_car_faults.json`). "Before" means without
+these three answers.
+
+| Fault | Crashes before | Crashes now | Not finished before | Not finished now |
+|---|---|---|---|---|
+| none | 0% | 0% | 0% | 0% |
+| 70% of the messages lost | 0.2% | 0% | 0% | 0% |
+| 80% lost | 1.9% | 0% | 0% | 0% |
+| 90% lost | 7.9% | **1.8%** | 0% | **18%** |
+| messages 0.2 s late | 1.4% | 0% | 0% | 0% |
+| messages 0.5 s late | 13.9% | 0% | 0% | 0% |
+| no messages at all for 4 s | 4.7% | 0% | 0% | 0% |
+| no messages at all for 8 s | 28.3% | **0.4%** | 0% | 0% |
+| radio of one car stops sending | 1.6% | 0% | 1.6% | 0% |
+| LiDAR of all cars dead | 0% | 0% | 10.5% | 0% |
+| silent radio and dead LiDARs | 10.7% | **6.2%** | 21.5% | **50%** |
+| one car brakes to a stop at 6.5 m/s² | 0% | 0% | 0% | 0% |
+| the same, 30% lost, 0.1 s late | 0% | **0.2%** | 0% | 0% |
+
+Without the safety rules, the sudden braking ends in a crash in 36% of the episodes; at the 60 s traffic light it is 0.6%.
+
+Limits:
+
+- 0 crashes in 1024 episodes means a rate below about 0.3% (95% confidence), not zero.
+- The system needs some radio contact: it copes with 80% lost messages, but not with 90%.
+- A silent car is only safe while the LiDAR of the car behind it works.
+- `brake=8` asks for 8 m/s², but the simulated car only reaches 6.5. It stands for 2 s and then drives on.
+- Not tested: wrong data (position errors, false messages), faulty steering or brakes, and two silent cars. In the
+  simulation the radio has no own measurement error, and the LiDAR failure is always total.
+
 `logs/` is ignored by git, so back up important checkpoints separately.
 
 Four-car checkpoints with 66 inputs (6 December 2026) or 78 inputs (run `2026-12-15_19-11-51`) do not load in the current
@@ -115,6 +163,7 @@ task; check out the matching commit to use them.
 - `src/v2v_intersection/tasks/intersection_marl_direct`
   - `env.py`, `env_cfg.py`: environment, rewards and settings
   - `env_8car.py`, `fail_safe.py`, `shared_policy.py`: 8-car task, its safety rules, and training with one shared network
+  - `faults.py`: simulated radio link, dead sensors and sudden braking, and the rules for silent cars
   - `road_network.py`: routes and conflict zones; `collision.py`: car-to-car clearance; `lidar.py`: ray casting
   - `traffic_light.py`: traffic light and rule-based drivers for the comparison
   - `eco_metrics.py`: EV battery power (VT-CPEM) and vehicle specific power

@@ -14,6 +14,7 @@ import torch
 from .eco_metrics import speed_change_energy_wh
 from .env import IntersectionMarlEnv
 from .fail_safe import FailSafe
+from .faults import FaultCfg, Faults
 
 if TYPE_CHECKING:
     from .env_cfg import Intersection8CarEnvCfg
@@ -45,7 +46,17 @@ class Intersection8CarEnv(IntersectionMarlEnv):
         self._fail_safe = FailSafe(self)
         self.overridden = torch.zeros((n_e, n_a), dtype=torch.bool, device=self.device)
         self._action_excess = torch.zeros((n_e, n_a), device=self.device)
+        self.faults = None
         self._obs = torch.zeros((n_e, n_a, cfg.observation_spaces[self.agent_names[0]]), device=self.device)
+
+    def set_faults(self, cfg: FaultCfg, seed: int = 0) -> None:
+        """Choose the faults for the following episodes; call before reset()."""
+        self.faults = Faults(self, cfg, seed) if cfg != FaultCfg() else None
+
+    def _reset_idx(self, env_ids) -> None:
+        super()._reset_idx(env_ids)
+        if self.faults:
+            self.faults.reset(slice(None) if env_ids is None else env_ids)
 
     def _sample_start(self, n: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         cfg, n_a = self.cfg, self._num_cars
@@ -62,19 +73,34 @@ class Intersection8CarEnv(IntersectionMarlEnv):
         super()._pre_physics_step(actions)
 
     def _override_accel(self, accel: torch.Tensor) -> torch.Tensor:
-        if not self.cfg.fail_safe:
-            self.overridden = torch.zeros_like(self.finished)
-            return accel
-        safe, braking = self._fail_safe(accel)
-        if self.cfg.fail_safe_share < 1.0:
-            uses_rules = torch.arange(self.num_envs, device=self.device) < self.cfg.fail_safe_share * self.num_envs
-            safe = torch.where(uses_rules.unsqueeze(1), safe, accel)
-            braking &= uses_rules.unsqueeze(1)
+        safe, braking = accel, torch.zeros_like(self.finished)
+        if self.cfg.fail_safe:
+            safe, braking = self._apply_fail_safe(accel)
+            if self.cfg.fail_safe_share < 1.0:
+                uses_rules = torch.arange(self.num_envs, device=self.device) < self.cfg.fail_safe_share * self.num_envs
+                safe = torch.where(uses_rules.unsqueeze(1), safe, accel)
+                braking = braking & uses_rules.unsqueeze(1)
         self.overridden = (safe - accel).abs() > 1e-3
+        if self.faults:
+            sudden = self.faults.sudden_braking()
+            safe = torch.where(sudden, -self.faults.cfg.brake, safe)
+            braking = braking | sudden
         # Brake from the real speed at once: in a turn the target speed is higher and would have to come down first
         real_speed = self._v_long.clamp(min=0.0)
         self.target_speed = torch.where(braking, torch.minimum(self.target_speed, real_speed), self.target_speed)
         return safe
+
+    def _apply_fail_safe(self, accel: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        if not (self.faults and self.faults.cfg.uses_link):
+            return self._fail_safe(accel)
+        # Every car applies the rules to the traffic as it knows it
+        requests = self.faults.known_requests(accel)
+        gives_way, goes = self.faults.agreed_order()
+        safe, braking = torch.empty_like(accel), torch.empty_like(self.finished)
+        for i in self.faults.views():
+            own_safe, own_braking = self._fail_safe(requests[:, i], gives_way, goes)
+            safe[:, i], braking[:, i] = own_safe[:, i], own_braking[:, i]
+        return safe, braking
 
     # ------------------------------------------------------------------
     # Crossing order
@@ -163,6 +189,18 @@ class Intersection8CarEnv(IntersectionMarlEnv):
         return torch.gather(value, 2, self._order.expand(value.shape[0], -1, -1))
 
     def _get_observations(self) -> dict[str, torch.Tensor]:
+        if self.faults:
+            self.faults.exchange()
+        if self.faults and self.faults.cfg.uses_link:
+            self._obs = torch.stack([self._observe()[:, i] for i in self.faults.views()], dim=1)
+        else:
+            self._obs = self._observe()
+        self.extras["log"] = (
+            {f"Episode/{k}": torch.tensor(v) for k, v in self._ema_metrics.items()} if self._ema_initialized else {}
+        )
+        return {name: self._obs[:, i] for i, name in enumerate(self.agent_names)}
+
+    def _observe(self) -> torch.Tensor:
         cfg, proj = self.cfg, self._proj
         v_max = cfg.max_speed_mps
         maneuver = torch.nn.functional.one_hot(self.maneuver_ids, num_classes=3).float()
@@ -206,12 +244,15 @@ class Intersection8CarEnv(IntersectionMarlEnv):
             ],
             dim=-1,
         )[:, :, 1:]  # the first entry is the car itself
-        self._obs = torch.cat([own, maneuver, self._lidar_norm, self._risk, others.flatten(2)], dim=-1)
-
-        self.extras["log"] = (
-            {f"Episode/{k}": torch.tensor(v) for k, v in self._ema_metrics.items()} if self._ema_initialized else {}
-        )
-        return {name: self._obs[:, i] for i, name in enumerate(self.agent_names)}
+        lidar = self._lidar_norm
+        if self.faults and self.faults.cfg.lidar:
+            lidar = torch.ones_like(lidar)
+        if cfg.lidar_backup:
+            # A working LiDAR always sees the road edges. If it does not, use what it should see instead.
+            broken = (lidar >= 1.0).all(dim=2, keepdim=True)
+            if broken.any():
+                lidar = torch.where(broken, self.lidar.scan(self._x, self._y, self._yaw, self._left_scene()), lidar)
+        return torch.cat([own, maneuver, lidar, self._risk, others.flatten(2)], dim=-1)
 
     def car_states(self) -> torch.Tensor:
         """Critic input per car, (E, A, state_space): its observation plus the progress of all cars."""
