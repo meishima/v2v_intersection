@@ -1,4 +1,4 @@
-"""Physics-based eco-driving metrics (VT-CPEM EV energy & EPA MOVES VSP)."""
+"""Eco-driving metrics: battery energy (VT-CPEM), petrol car emissions (HBEFA 3.1) and specific power (VSP)."""
 
 from __future__ import annotations
 
@@ -62,6 +62,34 @@ def speed_change_energy_wh(
     """Battery energy [Wh] needed to speed up, counting only the kinetic energy and drivetrain losses."""
     eta_total = cfg.eta_driveline * cfg.eta_motor * cfg.eta_battery
     return 0.5 * cfg.mass_kg * (to_mps**2 - from_mps**2) / eta_total / 3600.0
+
+
+# Petrol car of class Euro 4, the default of the SUMO traffic simulator, which fitted these functions to HBEFA 3.1
+# (class PC_G_EU4 in HelpersHBEFA3.cpp, SUMO 1.20). Per hour: c0 + c1 * a * v + c2 * v + c3 * v^2, in g.
+PETROL_CAR = {
+    "co2": (9449.0, 938.4, -467.1, 28.26),
+    "fuel": (3014.0, 299.3, -149.0, 9.014),
+    "nox": (4.336, 0.4428, -0.3204, 0.01371),
+    "pm": (0.2375, 0.0245, -0.03251, 0.001325),
+}
+
+
+def petrol_emissions_g_per_s(speed_mps: torch.Tensor, accel_mps2: torch.Tensor) -> dict[str, torch.Tensor]:
+    """Emissions and fuel use [g/s] of a petrol car, including idling. A car that rolls in gear burns no fuel."""
+    v = torch.clamp(speed_mps, min=0.0)
+    # SUMO's coasting deceleration for its default car (1500 kg, 1.8 m x 1.5 m), interpolated below 10 km/h
+    low = 10.0 / 3.6
+    coasting = (-0.01298 * v.clamp(min=low) - 0.1079) * (v / low).clamp(max=1.0)
+    burns = (v <= 0.5) | (accel_mps2 >= coasting)
+    return {
+        name: torch.clamp(c0 + c1 * accel_mps2 * v + c2 * v + c3 * v * v, min=0.0) * burns / 3600.0
+        for name, (c0, c1, c2, c3) in PETROL_CAR.items()
+    }
+
+
+def petrol_speed_change_g(from_mps: torch.Tensor, to_mps: float) -> dict[str, torch.Tensor]:
+    """Extra emissions [g] for speeding up, counting only the part that depends on the acceleration."""
+    return {name: 0.5 * c1 * (to_mps**2 - from_mps**2) / 3600.0 for name, (_, c1, _, _) in PETROL_CAR.items()}
 
 
 def compute_vsp_kw_per_ton(speed_mps: torch.Tensor, accel_mps2: torch.Tensor) -> torch.Tensor:

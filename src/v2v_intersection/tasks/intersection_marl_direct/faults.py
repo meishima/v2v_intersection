@@ -1,8 +1,12 @@
-"""Faults for testing the 8-car task: bad V2V messages, a dead LiDAR and a car that brakes without warning.
+"""Faults for testing the 8-car task: bad V2V messages, position errors, a dead LiDAR and sudden braking.
 
 Without faults all cars share one perfect picture of the traffic. With faults every car has its own
-picture: its own state is exact, and each other car is where its last received message puts it, moved
-forward along its route by the age of that message (`v2v_predict`).
+picture: its own state is exact (except with `gps`), and each other car is where its last received
+message puts it, moved forward along its route by the age of that message (`v2v_predict`).
+
+Receivers know how accurate their position is, and V2V messages include it. The safety rules keep
+`v2v_accuracy_margin` times this accuracy as additional distance, and the forward ray of the LiDAR
+measures the exact gap to the car in front (`lidar_measures_gap`).
 
 A car that has not been heard for long cannot be predicted any more. For this case the cars follow an
 agreed order (`v2v_silence_rules`). Every message also says how long ago the sender heard each other car, so:
@@ -16,6 +20,7 @@ agreed order (`v2v_silence_rules`). Every message also says how long ago the sen
 from __future__ import annotations
 
 import contextlib
+import math
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING
 
@@ -33,6 +38,7 @@ class FaultCfg:
     loss: float = 0.0  # share of the messages that get lost, independently for each receiver
     delay: float = 0.0  # [s] age of a message when it arrives, rounded to whole decision intervals
     outage: float = 0.0  # [s] one period per episode in which no message arrives at all
+    gps: float = 0.0  # [m] standard deviation of the position error in x and y, different for every car
     silent: bool = False  # the radio of one car stops sending for good
     lidar: bool = False  # the LiDAR of every car reports free space everywhere
     brake: float = 0.0  # [m/s^2] one car brakes to a standstill without warning, then stands for `hold`
@@ -52,13 +58,15 @@ class FaultCfg:
 
     @property
     def uses_link(self) -> bool:
-        return self.link or self.silent or max(self.loss, self.delay, self.outage) > 0.0
+        return self.link or self.silent or max(self.loss, self.delay, self.outage, self.gps) > 0.0
 
 
 class Faults:
     OUTAGE_START_S = (2.0, 14.0)  # cars reach the intersection after about 10 s
     SILENT_START_S = (0.0, 10.0)
     BRAKE_PLACE_M = (-10.0, 60.0)  # distance to the stop line at which the car starts to brake
+
+    GPS_DRIFT_S = 20.0  # time in which a position error changes noticeably
 
     UNHEARD_S = 1.5  # from this silence on the rules for silent cars apply
     INFORMED_S = 2.5  # after this silence the silent car must know that it is not heard
@@ -92,6 +100,8 @@ class Faults:
 
         self._event_start_s = torch.zeros((n_e, 2), device=device)  # outage, silent radio
         self._event_car = torch.zeros((n_e, 2), dtype=torch.long, device=device)  # silent car, braking car
+        self._position_error = torch.zeros((2, n_e, n_a), device=device)
+        self._ahead = torch.zeros((n_e, n_a, n_a), dtype=torch.bool, device=device)
         self._brake_place = torch.zeros(n_e, device=device)
         self._standing_s = torch.zeros(n_e, device=device)
         self._brakes = torch.zeros((n_e, n_a), dtype=torch.bool, device=device)
@@ -115,6 +125,10 @@ class Faults:
         self._standing_s = torch.where(new, 0.0, self._standing_s)
         self._brakes &= ~new.unsqueeze(1)
 
+    @property
+    def position_margin_m(self) -> float:
+        return self.env.cfg.v2v_accuracy_margin * self.cfg.gps
+
     # ------------------------------------------------------------------
     # Radio link
     # ------------------------------------------------------------------
@@ -127,6 +141,10 @@ class Faults:
             return
         now = torch.stack([getattr(env, name).float() for name in self.MESSAGE])
         new = self._fresh.view(-1, 1)
+        if self.cfg.gps:
+            # Each car measures its own position, so it is wrong in the same way for itself and for the others.
+            # Only the planning uses it; steering follows the lane itself.
+            now[:2] += self._drift_position_error(new)
         self._sent = [torch.where(new, now, old) for old in self._sent[1:]]
         self._requests = [torch.where(new, 0.0, old) for old in self._requests]
         self._sent = [now] * max(0, self._delay_steps - len(self._sent)) + self._sent + [now]
@@ -151,11 +169,21 @@ class Faults:
         report = self._reports[0].transpose(1, 2)  # sent with the messages that arrive now
         self._unheard_steps = torch.where(self._received, report, self._unheard_steps).masked_fill(own, 0)
         self._reports = [*self._reports[1:], self.age_steps]
+        if self.cfg.gps and env.cfg.lidar_measures_gap:
+            self._correct_gap(new)
         if env.cfg.v2v_silence_rules:
             self._measure_car_in_front()
             self._update_halts()
         self._fresh[:] = False
         self._views = [self._make_view(i) for i in range(env._num_cars)]
+
+    def _drift_position_error(self, new: torch.Tensor) -> torch.Tensor:
+        """Position errors that change slowly, as satellite positions do (first-order Gauss-Markov process)."""
+        noise = torch.randn(self._position_error.shape, generator=self._generator, device=self.env.device)
+        keep = math.exp(-self.env.dt_ctrl / self.GPS_DRIFT_S)
+        drifted = keep * self._position_error + math.sqrt(1.0 - keep**2) * self.cfg.gps * noise
+        self._position_error = torch.where(new, self.cfg.gps * noise, drifted)
+        return self._position_error
 
     def _predict(self, known: torch.Tensor, age_steps: torch.Tensor) -> torch.Tensor:
         """Move all cars forward along their routes by one decision interval."""
@@ -193,6 +221,22 @@ class Faults:
         x, y, yaw = self._known[:3]
         route = [ids.unsqueeze(1).expand_as(x) for ids in (env.approach_ids, env.maneuver_ids)]
         return env.road.project(x, y, yaw, *route)["progress_s"]
+
+    def _correct_gap(self, new: torch.Tensor) -> None:
+        """Place the car ahead on the own road where the LiDAR sees it instead of where its inexact position says."""
+        env, cfg = self.env, self.env.cfg
+        progress = self._known_progress()
+        own = torch.diagonal(progress, dim1=1, dim2=2).unsqueeze(2)
+        # The order on a road never changes; the positions can suggest otherwise when two cars stand close together
+        self._ahead = torch.where(new, env.same_road & (progress > own), self._ahead)
+        ray = env._lidar_norm[..., :1] * cfg.lidar_max_range_m
+        measured = own + ray + cfg.car_half_length
+        straight = (env._proj["path_curvature"] == 0.0).unsqueeze(2)  # in a turn the ray leaves the lane
+        plausible = (measured - progress).abs() < 4.0 * math.sqrt(2.0) * self.cfg.gps + 1.0  # else it hits another car
+        use = self._ahead & straight & (ray < cfg.lidar_max_range_m) & plausible & (not self.cfg.lidar)
+        route = [ids.unsqueeze(1).expand_as(progress) for ids in (env.approach_ids, env.maneuver_ids)]
+        pose = env.road.pose_at(measured.expand_as(progress), *route)
+        self._known[:3] = torch.where(use, torch.stack(pose), self._known[:3])
 
     def _measure_car_in_front(self) -> None:
         """Replace the predicted position of a silent car ahead on the own road by the LiDAR measurement."""

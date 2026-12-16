@@ -18,6 +18,7 @@ class _Traffic:
 
     def __init__(self, **cfg):
         options = {"v2v_predict": True, "v2v_silence_rules": True, "lidar_max_range_m": 40.0, "car_half_length": 2.0}
+        options["lidar_measures_gap"] = True
         self.cfg = SimpleNamespace(max_speed_mps=13.89, goal_tolerance_m=2.0, **{**options, **cfg})
         self.road = IntersectionRoadNetwork(RoadGeometryCfg(arm_length=207.0), device="cpu")
         self.approach_ids = torch.tensor([[0, 1, 0]]).expand(2, 3)
@@ -107,3 +108,31 @@ def test_the_lidar_finds_a_silent_car_that_has_stopped():
         faults.exchange()
     assert torch.allclose(faults._known_progress()[:, 2, 0], env.progress[:, 0], atol=1e-3)
     assert torch.allclose(faults._known[3, :, 2, 0], torch.zeros(2), atol=1e-3)
+
+
+def test_position_errors_have_the_requested_size_and_change_slowly():
+    env = _Traffic(v2v_silence_rules=False)
+    faults = Faults(env, FaultCfg.parse("gps=1.5"))
+    errors = []
+    for _ in range(20000):
+        errors.append(faults._drift_position_error(torch.zeros((2, 1), dtype=torch.bool)))
+    errors = torch.stack(errors)
+    assert errors[2000:].std().item() == pytest.approx(1.5, rel=0.15)
+    assert (errors[1:] - errors[:-1]).std().item() < 0.2
+
+
+def test_every_car_shares_the_same_wrong_position():
+    env = _Traffic(v2v_silence_rules=False)
+    faults = _run(env, "gps=2", 5)
+    x = faults._known[0]  # [e, i, j]: where car i believes car j to be
+    assert torch.allclose(x, x[:, :1].expand_as(x))
+    assert not torch.allclose(x[:, 0], env._x)
+
+
+def test_the_lidar_corrects_the_gap_to_the_car_in_front():
+    for corrects in (False, True):
+        env = _Traffic(v2v_silence_rules=False, lidar_measures_gap=corrects)
+        env._lidar_norm[:, 2, 0] = (20.0 - env.cfg.car_half_length) / 40.0  # car 0 is 20 m ahead of car 2
+        progress = _run(env, "gps=2", 5)._known_progress()
+        gap = progress[:, 2, 0] - progress[:, 2, 2]
+        assert torch.allclose(gap, torch.full((2,), 20.0), atol=1e-3) == corrects

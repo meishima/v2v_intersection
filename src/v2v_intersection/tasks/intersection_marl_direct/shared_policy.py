@@ -10,6 +10,29 @@ from skrl.envs.wrappers.torch.base import MultiAgentEnvWrapper
 SHARED_AGENT = "car"
 
 
+def skip_invalid_steps(optimizer: torch.optim.Optimizer, max_in_a_row: int = 40) -> None:
+    """Leave the network as it is when a gradient is infinite or NaN: one such step would ruin it for good.
+
+    Training stops after `max_in_a_row` of them (one whole policy update by default), since it no longer learns.
+    """
+    in_a_row = 0
+
+    def check(optimizer: torch.optim.Optimizer, *_: Any) -> None:
+        nonlocal in_a_row
+        parameters = [p for group in optimizer.param_groups for p in group["params"] if p.grad is not None]
+        if torch.stack([torch.isfinite(p.grad).all() for p in parameters]).all():
+            in_a_row = 0
+            return
+        in_a_row += 1
+        print(f"Skipped a learning step with an invalid gradient ({in_a_row} in a row)")
+        if in_a_row >= max_in_a_row:
+            raise RuntimeError("Training stopped: the gradients stay invalid")
+        for p in parameters:
+            p.grad = None  # the optimizer leaves parameters without a gradient alone
+
+    optimizer.register_step_pre_hook(check)
+
+
 class SharedPolicyWrapper(MultiAgentEnvWrapper):
     """Presents each car of each environment as one instance of a single agent.
 

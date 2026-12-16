@@ -60,7 +60,8 @@ class FailSafe:
         speed = env._v_long.clamp(min=0.0)
         go = torch.where(speed < cfg.min_speed, accel.clamp(min=cfg.min_accel), accel)
         speeding_up = go.clamp(min=0.0)
-        to_leave = env._to_leave + cfg.leave_buffer_m
+        margin = env.faults.position_margin_m if env.faults else 0.0  # extra distance for inexact positions
+        to_leave = env._to_leave + cfg.leave_buffer_m + margin
         # Finite distances mark pairs whose routes meet
         crossing = ~env.same_road & torch.isfinite(to_leave) & (to_leave > 0.0) & (to_leave.transpose(1, 2) > 0.0)
         crossing &= ~(env.finished.unsqueeze(1) | env.finished.unsqueeze(2))
@@ -69,7 +70,7 @@ class FailSafe:
         committed = speed**2 / (2.0 * cfg.max_decel) + rolling > to_zone
 
         # lead[e, i, j]: time between car i leaving the zone and car j arriving if i goes first
-        arrive = env.travel_time(env._to_enter.clamp(min=0.0), speeding_up)
+        arrive = env.travel_time((env._to_enter - margin).clamp(min=0.0), speeding_up)
         leave = env.travel_time(to_leave.clamp(min=0.0), 0.8 * speeding_up)
         leave = torch.maximum(leave, self._braking_time(to_leave, speed, committed))
         lead = arrive.transpose(1, 2) - leave
@@ -80,10 +81,10 @@ class FailSafe:
         if gives_way is not None and goes is not None:
             waits = (waits & ~goes) | (crossing & gives_way & ~committed.unsqueeze(2))
         stop_at = torch.where(committed.unsqueeze(2), env._to_enter, to_zone.unsqueeze(2))
-        room = torch.where(waits, stop_at, torch.inf).amin(dim=2) - cfg.stop_buffer_m - rolling
+        room = torch.where(waits, stop_at, torch.inf).amin(dim=2) - cfg.stop_buffer_m - margin - rolling
         stop_speed = torch.sqrt(2.0 * cfg.planned_decel * room.clamp(min=0.0))
 
-        limit = (torch.minimum(stop_speed, self._following_speed()) - speed) / env.dt_ctrl
+        limit = (torch.minimum(stop_speed, self._following_speed(margin)) - speed) / env.dt_ctrl
         safe = torch.where(limit > 0.0, go, accel)
         safe = torch.where(committed & torch.isfinite(to_zone), speeding_up, safe)
         safe = torch.minimum(safe, limit).clamp(min=-cfg.max_decel)
@@ -116,7 +117,7 @@ class FailSafe:
         equal = torch.where(settled | (rank > 0), by_lead, by_arrival)
         return (rank > other_rank) | ((rank == other_rank) & equal)
 
-    def _following_speed(self) -> torch.Tensor:
+    def _following_speed(self, margin: float) -> torch.Tensor:
         """Highest speed [m/s] from which each car can stop behind the car in front if that one brakes fully."""
         env, cfg = self.env, self.cfg
         gap, lead_speed = env.car_in_front()
@@ -130,7 +131,8 @@ class FailSafe:
         lag = cfg.planned_decel * cfg.response_s
 
         def safe_speed(gap: torch.Tensor, lead: torch.Tensor) -> torch.Tensor:
-            room = torch.clamp(gap - cfg.standstill_gap_m, min=0.0) + lead.clamp(min=0.0) ** 2 / (2.0 * cfg.max_decel)
+            gap = torch.clamp(gap - cfg.standstill_gap_m - margin, min=0.0)
+            room = gap + lead.clamp(min=0.0) ** 2 / (2.0 * cfg.max_decel)
             return torch.sqrt(lag**2 + 2.0 * cfg.planned_decel * room) - lag
 
         merge_speed = safe_speed(merge_gap, env._v_long.unsqueeze(1)).amin(dim=2)

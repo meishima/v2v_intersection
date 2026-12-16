@@ -41,6 +41,8 @@ class _Crossing:
     dt_ctrl = 0.1
     cfg = SimpleNamespace(car_half_length=2.0)
 
+    faults = None
+
     def __init__(self, n: int, generator: torch.Generator):
         self.position = -40.0 - 60.0 * torch.rand((n, 2), generator=generator)
         self._v_long = 8.0 + 6.0 * torch.rand((n, 2), generator=generator)

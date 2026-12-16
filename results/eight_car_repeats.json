@@ -1,0 +1,401 @@
+{
+  "seeds": [
+    4001,
+    4002
+  ],
+  "episodes_per_seed": 512,
+  "results": {
+    "light:40": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.522216796875,
+      "waiting_s_per_car": 5.924299240112305,
+      "travel_s_per_car": 26.757251739501953,
+      "energy_wh_per_car": 41.80286407470703,
+      "co2_g_per_car": 19.814556121826172,
+      "mean_abs_jerk_mps3": 0.4425027668476105,
+      "time_until_all_crossed_s": 39.07340621948242,
+      "flow_cars_per_h": 753.6602172851562,
+      "lane_deviation_mean_of_max_m": 0.1721581369638443,
+      "lane_deviation_max_m": 0.8138432502746582
+    },
+    "light:60": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.519775390625,
+      "waiting_s_per_car": 8.47732162475586,
+      "travel_s_per_car": 29.20625114440918,
+      "energy_wh_per_car": 42.01265335083008,
+      "co2_g_per_car": 19.913997650146484,
+      "mean_abs_jerk_mps3": 0.410639226436615,
+      "time_until_all_crossed_s": 44.533287048339844,
+      "flow_cars_per_h": 672.3792724609375,
+      "lane_deviation_mean_of_max_m": 0.1721431165933609,
+      "lane_deviation_max_m": 0.84527587890625
+    },
+    "original": {
+      "episodes": 1024,
+      "all_cross_rate": 0.978515625,
+      "car_cross_rate": 0.97900390625,
+      "collision_rate": 0.021484375,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.00012475049879867584,
+      "waiting_s_per_car": 0.0006487022619694471,
+      "travel_s_per_car": 19.69148063659668,
+      "energy_wh_per_car": 32.86063003540039,
+      "co2_g_per_car": 15.57593822479248,
+      "mean_abs_jerk_mps3": 0.4443187117576599,
+      "time_until_all_crossed_s": 25.49237632751465,
+      "flow_cars_per_h": 1139.297607421875,
+      "lane_deviation_mean_of_max_m": 0.15576739609241486,
+      "lane_deviation_max_m": 0.8424544334411621
+    },
+    "safe:original": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.0006103515625,
+      "waiting_s_per_car": 0.0008544922457076609,
+      "travel_s_per_car": 19.796951293945312,
+      "energy_wh_per_car": 33.45178985595703,
+      "co2_g_per_car": 15.856147766113281,
+      "mean_abs_jerk_mps3": 0.4901907444000244,
+      "time_until_all_crossed_s": 25.64126968383789,
+      "flow_cars_per_h": 1132.30322265625,
+      "lane_deviation_mean_of_max_m": 0.15438783168792725,
+      "lane_deviation_max_m": 0.832244873046875,
+      "overridden_time_rate": 0.009757880121469498,
+      "cars_overridden_rate": 0.2059326171875
+    },
+    "seed_43": {
+      "episodes": 1024,
+      "all_cross_rate": 0.994140625,
+      "car_cross_rate": 0.9949951171875,
+      "collision_rate": 0.005859375,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.0,
+      "waiting_s_per_car": 0.0,
+      "travel_s_per_car": 19.306594848632812,
+      "energy_wh_per_car": 32.55178451538086,
+      "co2_g_per_car": 15.429545402526855,
+      "mean_abs_jerk_mps3": 0.4324548542499542,
+      "time_until_all_crossed_s": 24.832870483398438,
+      "flow_cars_per_h": 1168.809814453125,
+      "lane_deviation_mean_of_max_m": 0.1542932242155075,
+      "lane_deviation_max_m": 0.8462538719177246
+    },
+    "safe:seed_43": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.0003662109375,
+      "waiting_s_per_car": 0.0004150390741415322,
+      "travel_s_per_car": 19.39784049987793,
+      "energy_wh_per_car": 32.97845458984375,
+      "co2_g_per_car": 15.63178825378418,
+      "mean_abs_jerk_mps3": 0.4682571291923523,
+      "time_until_all_crossed_s": 24.95347785949707,
+      "flow_cars_per_h": 1163.0634765625,
+      "lane_deviation_mean_of_max_m": 0.15515609085559845,
+      "lane_deviation_max_m": 0.8418278694152832,
+      "overridden_time_rate": 0.009760417975485325,
+      "cars_overridden_rate": 0.18212890625
+    },
+    "seed_44": {
+      "episodes": 1024,
+      "all_cross_rate": 0.978515625,
+      "car_cross_rate": 0.9853515625,
+      "collision_rate": 0.017578125,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.00390625,
+      "cars_that_stop_rate": 0.0013722555013373494,
+      "waiting_s_per_car": 0.0016716568497940898,
+      "travel_s_per_car": 19.46889877319336,
+      "energy_wh_per_car": 32.944580078125,
+      "co2_g_per_car": 15.615731239318848,
+      "mean_abs_jerk_mps3": 0.44327664375305176,
+      "time_until_all_crossed_s": 25.143272399902344,
+      "flow_cars_per_h": 1155.025390625,
+      "lane_deviation_mean_of_max_m": 0.15668028593063354,
+      "lane_deviation_max_m": 0.83544921875
+    },
+    "safe:seed_44": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.00048828125,
+      "waiting_s_per_car": 0.0005126954056322575,
+      "travel_s_per_car": 19.573768615722656,
+      "energy_wh_per_car": 33.44853210449219,
+      "co2_g_per_car": 15.854605674743652,
+      "mean_abs_jerk_mps3": 0.4847535490989685,
+      "time_until_all_crossed_s": 25.29283332824707,
+      "flow_cars_per_h": 1148.0770263671875,
+      "lane_deviation_mean_of_max_m": 0.15695509314537048,
+      "lane_deviation_max_m": 0.8029789924621582,
+      "overridden_time_rate": 0.01217349898070097,
+      "cars_overridden_rate": 0.2113037109375
+    }
+  },
+  "comparisons": [
+    {
+      "source": "original",
+      "reference": "light:40",
+      "episodes": 1002,
+      "wait_s": {
+        "change": -0.9998906850814819,
+        "low": -1.0,
+        "high": -0.999667227268219
+      },
+      "travel_s": {
+        "change": -0.2645348906517029,
+        "low": -0.2691267132759094,
+        "high": -0.2600541412830353
+      },
+      "energy_wh": {
+        "change": -0.2144176959991455,
+        "low": -0.21749350428581238,
+        "high": -0.21137070655822754
+      }
+    },
+    {
+      "source": "original",
+      "reference": "light:60",
+      "episodes": 1002,
+      "wait_s": {
+        "change": -0.9999234080314636,
+        "low": -1.0,
+        "high": -0.9997665882110596
+      },
+      "travel_s": {
+        "change": -0.3258061408996582,
+        "low": -0.33165180683135986,
+        "high": -0.3198912441730499
+      },
+      "energy_wh": {
+        "change": -0.21831727027893066,
+        "low": -0.2213134765625,
+        "high": -0.2151772826910019
+      }
+    },
+    {
+      "source": "safe:original",
+      "reference": "light:40",
+      "episodes": 1024,
+      "wait_s": {
+        "change": -0.9998557567596436,
+        "low": -1.0,
+        "high": -0.9996348023414612
+      },
+      "travel_s": {
+        "change": -0.26012760400772095,
+        "low": -0.26468491554260254,
+        "high": -0.25553587079048157
+      },
+      "energy_wh": {
+        "change": -0.19977277517318726,
+        "low": -0.2029493749141693,
+        "high": -0.1965029537677765
+      }
+    },
+    {
+      "source": "safe:original",
+      "reference": "light:60",
+      "episodes": 1024,
+      "wait_s": {
+        "change": -0.9998992085456848,
+        "low": -1.0,
+        "high": -0.9997454285621643
+      },
+      "travel_s": {
+        "change": -0.3221673369407654,
+        "low": -0.3278748691082001,
+        "high": -0.3163700997829437
+      },
+      "energy_wh": {
+        "change": -0.20376867055892944,
+        "low": -0.20704005658626556,
+        "high": -0.20050214231014252
+      }
+    },
+    {
+      "source": "seed_43",
+      "reference": "light:40",
+      "episodes": 1018,
+      "wait_s": {
+        "change": -1.0,
+        "low": -1.0,
+        "high": -1.0
+      },
+      "travel_s": {
+        "change": -0.27799898386001587,
+        "low": -0.2824089527130127,
+        "high": -0.2736324071884155
+      },
+      "energy_wh": {
+        "change": -0.22121596336364746,
+        "low": -0.22431080043315887,
+        "high": -0.21805110573768616
+      }
+    },
+    {
+      "source": "seed_43",
+      "reference": "light:60",
+      "episodes": 1018,
+      "wait_s": {
+        "change": -1.0,
+        "low": -1.0,
+        "high": -1.0
+      },
+      "travel_s": {
+        "change": -0.3386135697364807,
+        "low": -0.3440364599227905,
+        "high": -0.3329227566719055
+      },
+      "energy_wh": {
+        "change": -0.22500872611999512,
+        "low": -0.22820143401622772,
+        "high": -0.22190330922603607
+      }
+    },
+    {
+      "source": "safe:seed_43",
+      "reference": "light:40",
+      "episodes": 1024,
+      "wait_s": {
+        "change": -0.9999299645423889,
+        "low": -1.0,
+        "high": -0.9998184442520142
+      },
+      "travel_s": {
+        "change": -0.2750436067581177,
+        "low": -0.2795272767543793,
+        "high": -0.27051687240600586
+      },
+      "energy_wh": {
+        "change": -0.21109580993652344,
+        "low": -0.21414972841739655,
+        "high": -0.2080231010913849
+      }
+    },
+    {
+      "source": "safe:seed_43",
+      "reference": "light:60",
+      "episodes": 1024,
+      "wait_s": {
+        "change": -0.9999510645866394,
+        "low": -1.0,
+        "high": -0.9998724460601807
+      },
+      "travel_s": {
+        "change": -0.3358325958251953,
+        "low": -0.34128838777542114,
+        "high": -0.3303059935569763
+      },
+      "energy_wh": {
+        "change": -0.21503520011901855,
+        "low": -0.21819563210010529,
+        "high": -0.21191667020320892
+      }
+    },
+    {
+      "source": "seed_44",
+      "reference": "light:40",
+      "episodes": 1002,
+      "wait_s": {
+        "change": -0.9997170567512512,
+        "low": -0.9998763203620911,
+        "high": -0.9995266199111938
+      },
+      "travel_s": {
+        "change": -0.27182310819625854,
+        "low": -0.27616509795188904,
+        "high": -0.26736748218536377
+      },
+      "energy_wh": {
+        "change": -0.21146929264068604,
+        "low": -0.21452879905700684,
+        "high": -0.20842981338500977
+      }
+    },
+    {
+      "source": "seed_44",
+      "reference": "light:60",
+      "episodes": 1002,
+      "wait_s": {
+        "change": -0.9998033046722412,
+        "low": -0.9999141097068787,
+        "high": -0.9996712803840637
+      },
+      "travel_s": {
+        "change": -0.33377087116241455,
+        "low": -0.33938974142074585,
+        "high": -0.32792437076568604
+      },
+      "energy_wh": {
+        "change": -0.21550726890563965,
+        "low": -0.21871882677078247,
+        "high": -0.21233122050762177
+      }
+    },
+    {
+      "source": "safe:seed_44",
+      "reference": "light:40",
+      "episodes": 1024,
+      "wait_s": {
+        "change": -0.9999134540557861,
+        "low": -1.0,
+        "high": -0.9997857809066772
+      },
+      "travel_s": {
+        "change": -0.26846861839294434,
+        "low": -0.2728770673274994,
+        "high": -0.2639802098274231
+      },
+      "energy_wh": {
+        "change": -0.1998506784439087,
+        "low": -0.2030160129070282,
+        "high": -0.1964818835258484
+      }
+    },
+    {
+      "source": "safe:seed_44",
+      "reference": "light:60",
+      "episodes": 1024,
+      "wait_s": {
+        "change": -0.999939501285553,
+        "low": -1.0,
+        "high": -0.9998512864112854
+      },
+      "travel_s": {
+        "change": -0.32980895042419434,
+        "low": -0.33535730838775635,
+        "high": -0.32432517409324646
+      },
+      "energy_wh": {
+        "change": -0.20384621620178223,
+        "low": -0.20694796741008759,
+        "high": -0.20062313973903656
+      }
+    }
+  ]
+}

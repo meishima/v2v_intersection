@@ -255,6 +255,8 @@ class Intersection8CarEnvCfg(IntersectionMarlEnvCfg):
     # Answers to faults, see faults.py
     v2v_predict: bool = True  # expect cars to drive on since their last message
     v2v_silence_rules: bool = True  # agreed order for cars that miss each other's messages, needs `fail_safe`
+    v2v_accuracy_margin: float = 1.0  # extra distance of the safety rules, times the known position error
+    lidar_measures_gap: bool = True  # with inexact positions, use the LiDAR for the distance to the car in front
     lidar_backup: bool = True  # replace a dead LiDAR by the view expected from the map and the V2V data
 
     # Crash prediction: 6 s ahead

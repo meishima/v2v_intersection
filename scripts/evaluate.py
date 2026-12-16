@@ -38,7 +38,12 @@ from isaaclab_rl.entrypoints.common import close_env
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
 import v2v_intersection.tasks  # noqa: F401
-from v2v_intersection.tasks.intersection_marl_direct.eco_metrics import speed_change_energy_wh
+from v2v_intersection.tasks.intersection_marl_direct.eco_metrics import (
+    PETROL_CAR,
+    petrol_emissions_g_per_s,
+    petrol_speed_change_g,
+    speed_change_energy_wh,
+)
 from v2v_intersection.tasks.intersection_marl_direct.faults import FaultCfg
 from v2v_intersection.tasks.intersection_marl_direct.shared_policy import SHARED_AGENT
 from v2v_intersection.tasks.intersection_marl_direct.traffic_light import SignalPlan, TrafficLightController
@@ -138,6 +143,7 @@ def evaluate(env, controller: Controller, seed: int) -> dict[str, torch.Tensor]:
     raw = {key: zeros(n_e, dtype=torch.bool) for key in ("done", "collided", "offroad", "timeout")}
     raw["crossed"] = zeros(n_e, n_a, dtype=torch.bool)
     raw.update({key: zeros(n_e, n_a) for key in ("travel_s", "wait_s", "energy_wh", "jerk", "override_s", "lane_m")})
+    raw.update({f"petrol_{key}_g": zeros(n_e, n_a) for key in (*PETROL_CAR, "co2_stop_start")})
     raw["clear_s"] = zeros(n_e)
     original = env._get_dones
 
@@ -157,6 +163,17 @@ def evaluate(env, controller: Controller, seed: int) -> dict[str, torch.Tensor]:
         # Cars leave at different speeds, so charge everyone for getting back to the speed limit
         energy = env.episode_energy_wh + speed_change_energy_wh(env._v_long, env.cfg.max_speed_mps, env.eco_cfg)
         raw["energy_wh"] = torch.where(driving & env.just_finished, energy, raw["energy_wh"])
+
+        # The same trip with a petrol car, from the real speed change of the step like the battery energy
+        accel = torch.clamp((env._v_long - env.prev_v_long) / dt, -10.0, 10.0)
+        speed = 0.5 * (env.prev_v_long + env._v_long)
+        rates = petrol_emissions_g_per_s(speed, accel)
+        rest = petrol_speed_change_g(env._v_long, env.cfg.max_speed_mps)
+        # The formulas are generous for idling, so also count a car that switches its engine off at the light
+        rates["co2_stop_start"] = rates["co2"] * (speed >= WAITING_SPEED_MPS)
+        rest["co2_stop_start"] = rest["co2"]
+        for key, rate in rates.items():
+            raw[f"petrol_{key}_g"] += driving * (dt * rate + env.just_finished * rest[key])
 
         new = (term | out) & ~raw["done"]
         raw["crossed"][new] = env.finished[new]
@@ -203,6 +220,7 @@ def summarize(raw: dict[str, torch.Tensor]) -> dict[str, float | None]:
         "travel_s_per_car": mean(raw["travel_s"]),
         "energy_wh_per_car": mean(raw["energy_wh"]),
         "co2_g_per_car": mean(raw["energy_wh"] * GRID_CO2_G_PER_WH),
+        **{f"{key}_per_car": mean(raw[key]) for key in raw if key.startswith("petrol_")},
         "mean_abs_jerk_mps3": mean(raw["jerk"]),
         "time_until_all_crossed_s": mean(raw["clear_s"]),
         "flow_cars_per_h": mean(3600.0 * raw["crossed"].shape[1] / raw["clear_s"]),
@@ -224,7 +242,7 @@ def compare(raw: dict[str, torch.Tensor], reference: dict[str, torch.Tensor], sa
     if not both.any():
         return result
     pick = torch.randint(result["episodes"], (samples, result["episodes"]), generator=torch.Generator().manual_seed(0))
-    for key in ("wait_s", "travel_s", "energy_wh"):
+    for key in ("wait_s", "travel_s", "energy_wh", *(key for key in raw if key.startswith("petrol_"))):
         ours, theirs = raw[key][both].mean(dim=1), reference[key][both].mean(dim=1)
         change = ours[pick].mean(dim=1) / theirs[pick].mean(dim=1) - 1.0
         low, high = torch.quantile(change, torch.tensor([0.025, 0.975])).tolist()

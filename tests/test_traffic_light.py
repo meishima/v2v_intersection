@@ -5,6 +5,8 @@ import torch
 
 from v2v_intersection.tasks.intersection_marl_direct.eco_metrics import (
     compute_vt_cpem_power_kw,
+    petrol_emissions_g_per_s,
+    petrol_speed_change_g,
     speed_change_energy_wh,
 )
 from v2v_intersection.tasks.intersection_marl_direct.traffic_light import (
@@ -61,3 +63,21 @@ def test_speed_change_energy_matches_power_model():
     full = (compute_vt_cpem_power_kw(speed, torch.full_like(speed, accel)) * dt / 3.6).sum().item()
     kinetic = speed_change_energy_wh(torch.tensor(0.0), 10.0).item()
     assert kinetic < full < 1.15 * kinetic
+
+
+def test_petrol_car_matches_the_published_functions():
+    speed, accel = torch.tensor([0.0, 13.89, 10.0, 10.0]), torch.tensor([0.0, 0.0, 1.0, -2.0])
+    co2 = petrol_emissions_g_per_s(speed, accel)["co2"] * 3600.0
+    cruising = 9449 - 467.1 * 13.89 + 28.26 * 13.89**2
+    speeding_up = 9449 + 938.4 * 10.0 - 467.1 * 10.0 + 28.26 * 100.0
+    assert co2.tolist() == pytest.approx([9449.0, cruising, speeding_up, 0.0], rel=1e-4)  # no fuel while braking
+
+
+def test_petrol_speed_change_does_not_depend_on_how_fast_the_car_speeds_up():
+    extra = petrol_speed_change_g(torch.tensor(5.0), 13.89)["co2"].item()
+    for accel in (0.5, 2.0):
+        steps = round((13.89 - 5.0) / accel / 0.001)
+        speed = 5.0 + accel * 0.001 * (torch.arange(steps) + 0.5)
+        rate = petrol_emissions_g_per_s(speed, torch.full_like(speed, accel))["co2"]
+        base = petrol_emissions_g_per_s(speed, torch.zeros_like(speed))["co2"]
+        assert ((rate - base).sum() * 0.001).item() == pytest.approx(extra, rel=1e-3)

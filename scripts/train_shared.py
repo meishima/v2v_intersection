@@ -28,7 +28,11 @@ from isaaclab_rl.entrypoints.common import close_env, dump_train_configs
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
 import v2v_intersection.tasks  # noqa: F401
-from v2v_intersection.tasks.intersection_marl_direct.shared_policy import SHARED_AGENT, SharedPolicyWrapper
+from v2v_intersection.tasks.intersection_marl_direct.shared_policy import (
+    SHARED_AGENT,
+    SharedPolicyWrapper,
+    skip_invalid_steps,
+)
 
 
 def main() -> None:
@@ -39,6 +43,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--checkpoint", type=Path, help="continue from this shared checkpoint")
     parser.add_argument("--noise", type=float, help="exploration noise to continue a checkpoint with")
+    parser.add_argument("--hidden", type=int, nargs="+", help="sizes of the hidden layers, for example 128 128")
     parser.add_argument("--run_name", default="", help="added to the name of the run folder")
     add_launcher_args(parser)
     parser.set_defaults(device=None)
@@ -51,6 +56,9 @@ def main() -> None:
     if args.device is not None:
         env_cfg.sim.device = args.device
     agent_cfg["trainer"]["timesteps"] = args.max_iterations * agent_cfg["agent"]["rollouts"]
+    if args.hidden:
+        for model in ("policy", "value"):
+            agent_cfg["models"][model]["network"][0]["layers"] = args.hidden
     agent_cfg["trainer"]["close_environment_at_exit"] = False
 
     experiment = agent_cfg["agent"]["experiment"]
@@ -64,6 +72,7 @@ def main() -> None:
         env = gym.make(args.task, cfg=env_cfg)
         cleanup.callback(lambda: close_env(env))
         runner = Runner(SharedPolicyWrapper(env), agent_cfg)
+        skip_invalid_steps(runner.agent.optimizers[SHARED_AGENT])
         if args.checkpoint:
             runner.agent.load(str(args.checkpoint))
         if args.noise:
