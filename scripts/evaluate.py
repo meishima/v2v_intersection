@@ -45,6 +45,9 @@ from v2v_intersection.tasks.intersection_marl_direct.traffic_light import Signal
 
 WAITING_SPEED_MPS = 0.5  # slower cars count as waiting
 
+# CO2 of electricity from the Turkish distribution grid in 2022 (Ministry of Energy and Natural Resources)
+GRID_CO2_G_PER_WH = 0.474
+
 Controller = Callable[[dict[str, torch.Tensor]], dict[str, torch.Tensor]]
 
 
@@ -134,7 +137,8 @@ def evaluate(env, controller: Controller, seed: int) -> dict[str, torch.Tensor]:
 
     raw = {key: zeros(n_e, dtype=torch.bool) for key in ("done", "collided", "offroad", "timeout")}
     raw["crossed"] = zeros(n_e, n_a, dtype=torch.bool)
-    raw.update({key: zeros(n_e, n_a) for key in ("travel_s", "wait_s", "energy_wh", "jerk", "override_s")})
+    raw.update({key: zeros(n_e, n_a) for key in ("travel_s", "wait_s", "energy_wh", "jerk", "override_s", "lane_m")})
+    raw["clear_s"] = zeros(n_e)
     original = env._get_dones
 
     def record():
@@ -146,6 +150,8 @@ def evaluate(env, controller: Controller, seed: int) -> dict[str, torch.Tensor]:
         raw["travel_s"] += dt * driving
         raw["wait_s"] += dt * (driving & (env._v_long.abs() < WAITING_SPEED_MPS))
         raw["jerk"] += dt * driving * env.step_jerk.abs()
+        raw["lane_m"] = torch.maximum(raw["lane_m"], env._proj["cross_track_err"].abs() * driving)
+        raw["clear_s"] += dt * driving.any(dim=1)
         if hasattr(env, "overridden"):
             raw["override_s"] += dt * (driving & env.overridden)
         # Cars leave at different speeds, so charge everyone for getting back to the speed limit
@@ -196,7 +202,12 @@ def summarize(raw: dict[str, torch.Tensor]) -> dict[str, float | None]:
         "waiting_s_per_car": mean(raw["wait_s"]),
         "travel_s_per_car": mean(raw["travel_s"]),
         "energy_wh_per_car": mean(raw["energy_wh"]),
+        "co2_g_per_car": mean(raw["energy_wh"] * GRID_CO2_G_PER_WH),
         "mean_abs_jerk_mps3": mean(raw["jerk"]),
+        "time_until_all_crossed_s": mean(raw["clear_s"]),
+        "flow_cars_per_h": mean(3600.0 * raw["crossed"].shape[1] / raw["clear_s"]),
+        "lane_deviation_mean_of_max_m": mean(raw["lane_m"]),
+        "lane_deviation_max_m": raw["lane_m"].max().item(),
     }
     if raw["override_s"].any():
         summary["overridden_time_rate"] = (raw["override_s"].sum() / raw["travel_s"].sum()).item()

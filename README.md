@@ -78,6 +78,21 @@ This opens a 3D window and plays one run after another in real time until the wi
 safety rule corrects their speed, and green once they have crossed. `--checkpoint` also accepts the baselines below, and
 `--speed 2` plays twice as fast.
 
+To film two drivers side by side on the same episode, or to write the interactive telemetry page `results/dashboard.html`
+(opens in any browser, works offline, Turkish and English):
+
+```bash
+uv run python scripts/record_video.py --checkpoint safe:models/eight_car.pt light:60 --output results/ai_and_light.mp4
+uv run python scripts/dashboard.py --checkpoint safe:models/eight_car.pt light:60
+```
+
+## Trained models
+
+`models/` holds the driving networks of the best models: `eight_car` (one network for all cars) and `four_car` (one per
+car). The `.pt` files work as `<CHECKPOINT>` in all scripts except training. The `.onnx` files run without PyTorch: they
+map the observations, shape (cars, inputs), to the throttle in [-1, 1]. Steering, the safety rules and the calculation
+of the observation are not part of them. `scripts/export_model.py` creates both from a training checkpoint.
+
 ## Compare with a traffic light
 
 ```bash
@@ -99,6 +114,11 @@ holds the results of the best 8-car model.
 - **Waiting** is time spent below 0.5 m/s.
 - **Energy** is net battery energy up to the goal, plus the energy to get back to 50 km/h. Without that addition, a car
   that leaves slowly would look more efficient than it is.
+- **CO2** assumes electric cars charged from the Turkish distribution grid: 0.474 kg per kWh in 2022 (Ministry of Energy
+  and Natural Resources, form ETKB-EVÇED-FRM-042). It is proportional to the energy, so it saves the same share.
+- **Flow** is the number of cars divided by the time until the last one has crossed, including the drive to the
+  intersection. It compares drivers on the same task and is not the capacity of the intersection.
+- **Lane deviation** is the largest distance of a car's center from its route. Up to 0.85 m the car stays in its lane.
 - **Limits of the 4-car comparison:** one car per road, so there are no queues, and cars start 28 to 38 m before the stop
   line at 4.5 to 8 m/s. Most of the energy is then spent on speeding up, which no controller can avoid.
 - **In the 8-car comparison** cars also follow the car in front, and left-turners that have passed the stop line wait in
@@ -168,7 +188,8 @@ task; check out the matching commit to use them.
   - `traffic_light.py`: traffic light and rule-based drivers for the comparison
   - `eco_metrics.py`: EV battery power (VT-CPEM) and vehicle specific power
   - `agents/skrl_mappo_cfg.yaml`, `agents/skrl_mappo_shared_cfg.yaml`: MAPPO hyperparameters for 1 and 4 cars, for 8 cars
-- `scripts/evaluate.py`: evaluation; `scripts/play.py`: 3D window; `scripts/train_shared.py`: training for the 8-car task;
+- `scripts/evaluate.py`: evaluation; `scripts/play.py`: 3D window; `scripts/record_video.py`: video;
+  `scripts/dashboard.py`: telemetry page; `scripts/export_model.py`: `.onnx` export; `scripts/train_shared.py`: training for the 8-car task;
   `scripts/test_ackermann_controller.py`: steering check;
   `scripts/transfer_stage1_to_4car.py`: initialize 4-car actors from the single-car model
 

@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2V-MARL telemetry</title>
+<style>
+:root{--bg:#f6f7f8;--card:#fff;--ink:#17202a;--soft:#5b6773;--line:#d9dee3;--road:#c3c9cf;--a:#0072b2;--b:#c2500a;--other:#b4bcc4;--fix:#e08a00;--ok:#2a8a4a;--bad:#c62828}
+@media(prefers-color-scheme:dark){:root{--bg:#12171c;--card:#1b2229;--ink:#e8edf1;--soft:#9aa7b3;--line:#323c46;--road:#3b454f;--a:#56b4e9;--b:#f0803c;--other:#55616c;--fix:#f2b035;--ok:#4fc07a;--bad:#ff6b6b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1280px;margin:auto;padding:20px 16px 48px}h1{font-size:24px;margin:0}h2{font-size:18px;margin:32px 0 8px}
+header{display:flex;justify-content:space-between;gap:16px;align-items:start}p{margin:4px 0 12px;color:var(--soft);max-width:75ch}
+button,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+.bar{position:sticky;top:0;z-index:2;background:var(--bg);display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 0}
+.bar input{flex:1;min-width:160px;accent-color:var(--a)}#time{font-variant-numeric:tabular-nums;min-width:8ch}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0}
+.card h3{margin:0 0 8px;font-size:15px}.card h3 i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:8px}
+canvas{display:block;width:100%}.kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+.kpi b{display:block;font-size:20px;font-variant-numeric:tabular-nums}.kpi span{font-size:12.5px;color:var(--soft)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--soft);font-size:13px;margin:8px 0}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;background:var(--card);border:1px solid var(--line)}
+th,td{padding:8px 12px;text-align:right;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}th{font-weight:600;font-size:13px}td:first-child,th:first-child{text-align:left}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:5px 9px;border-radius:5px;font-size:13px;display:none;z-index:3;white-space:pre}
+@media(max-width:760px){.two{grid-template-columns:1fr}.kpi{grid-template-columns:1fr 1fr}}
+</style></head><body><main>
+<header><div><h1 data-t="title"></h1><p data-t="intro"></p></div><button id="lang"></button></header>
+<div class="bar"><button id="play"></button><input id="seek" type="range" min="0" value="0" aria-label="time"><span id="time"></span>
+<select id="speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select><select id="car"></select></div>
+<div class="two" id="views"></div>
+<div class="legend" id="legend"></div>
+<h2 data-t="telemetry"></h2><div class="bar" style="position:static"><select id="metric"></select></div><div class="two" id="charts"></div>
+<h2 data-t="energy"></h2><p data-t="energyNote"></p><div class="card"><canvas id="energy" height="240"></canvas></div>
+<h2 data-t="bench"></h2><p id="benchNote"></p><div class="scroll"><table id="bench"></table></div>
+<h2 data-t="faults"></h2><p id="faultNote"></p><div class="scroll"><table id="faults"></table></div>
+</main><div id="tip"></div>
+<script>
+const D=/*DATA*/null;
+const T={tr:{title:"Trafik ışıksız kavşak: telemetri paneli",intro:"Aynı 8 araç, aynı başlangıç konumları ve hızları. Bir haritadaki araca tıklayarak onu izleyebilirsiniz.",play:"Oynat",pause:"Duraklat",ai:"Yapay zekâ (V2V)",airules:"Yapay zekâ ve güvenlik kuralları",light:"Trafik ışığı",cycle:"s çevrim",car:"Araç",dir:["düz","sağa","sola"],
+crossed:"araç geçti",wait:"ortalama bekleme",use:"araç başına enerji",speed:"ortalama hız",telemetry:"Araç telemetrisi",energy:"Araç başına ortalama enerji",energyNote:"Hedefe kadar kullanılan net batarya enerjisi. Varışta, 50 km/sa hıza yeniden çıkmak için gereken enerji eklenir; böylece yavaş çıkan bir araç haksız avantaj sağlamaz.",
+v:"Hız (km/sa)",a:"İvme (m/s²)",kw:"Batarya gücü (kW)",wh:"Enerji (Wh)",bench:"Karşılaştırma sonuçları",benchNote:n=>`Sürücü başına ${n} bölüm. Ortalamalar yalnızca başarılı bölümleri içerir.`,faults:"Arıza testleri",faultNote:n=>`Güvenlik kurallarıyla, arıza başına ${n} bölüm. Son sütun kaybolan mesaj, susan araç ve LiDAR arızasına karşı önlemler olmadan ölçülmüştür.`,
+driver:"Sürücü",crash:"Kazalı bölüm",ok:"Başarılı bölüm",w:"Bekleme (s)",t:"Süre (s)",e:"Enerji (Wh)",co2:"CO₂ (g)",flow:"Araç/saat",fault:"Arıza",timeout:"Tamamlanamayan",before:"Önlemsiz başarısız",
+blue:"yolda",fix:"güvenlik kuralı hızı düzeltiyor",done:"geçti",hit:"kaza",sel:"seçili araç",oth:"diğer araçlar",
+f:{none:"arıza yok",loss:p=>`mesaj kaybı %${Math.round(p*100)}`,delay:s=>`${s.toLocaleString("tr")} s gecikme`,outage:s=>`${s} s tam kesinti`,silent:"bir aracın telsizi susuyor",lidar:"tüm LiDAR'lar arızalı",brake:s=>s>6?"ani fren (6,5 m/s²)":`ani fren (${s} m/s²)`}},
+en:{title:"Intersection without a traffic light: telemetry",intro:"The same 8 cars with the same start positions and speeds. Click a car on a map to follow it.",play:"Play",pause:"Pause",ai:"AI (V2V)",airules:"AI with safety rules",light:"Traffic light",cycle:"s cycle",car:"Car",dir:["straight","right","left"],
+crossed:"cars crossed",wait:"average waiting",use:"energy per car",speed:"average speed",telemetry:"Car telemetry",energy:"Average energy per car",energyNote:"Net battery energy up to the goal. On arrival, the energy to get back to 50 km/h is added, so a car that leaves slowly gets no unfair advantage.",
+v:"Speed (km/h)",a:"Acceleration (m/s²)",kw:"Battery power (kW)",wh:"Energy (Wh)",bench:"Benchmark results",benchNote:n=>`${n} episodes per driver. Averages only cover successful episodes.`,faults:"Fault tests",faultNote:n=>`With safety rules, ${n} episodes per fault. The last column was measured without the answers to lost messages, silent cars and dead LiDARs.`,
+driver:"Driver",crash:"Episodes with a crash",ok:"Successful episodes",w:"Waiting (s)",t:"Travel time (s)",e:"Energy (Wh)",co2:"CO₂ (g)",flow:"Cars per hour",fault:"Fault",timeout:"Not finished",before:"Failed without answers",
+blue:"on its way",fix:"a safety rule corrects the speed",done:"has crossed",hit:"crashed",sel:"selected car",oth:"other cars",
+f:{none:"no fault",loss:p=>`${Math.round(p*100)}% of messages lost`,delay:s=>`messages ${s} s late`,outage:s=>`no messages for ${s} s`,silent:"radio of one car silent",lidar:"all LiDARs dead",brake:s=>s>6?"sudden braking (6.5 m/s²)":`sudden braking (${s} m/s²)`}}};
+let lang="tr",t=0,playing=false,car=0,metric="v",last=0;const $=q=>document.querySelector(q),R=D.runs,N=R[0].maneuver.length,DT=R[0].dt;
+const tEnd=Math.max(...R.map(r=>r.x.length-1))*DT,css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim(),col=i=>css(i?"--b":"--a"),at=r=>Math.min(Math.round(t/DT),r.x.length-1);
+const num=(v,d=1)=>v==null?"–":v.toLocaleString(lang,{minimumFractionDigits:d,maximumFractionDigits:d}),pct=v=>lang=="tr"?"%"+num(v*100):num(v*100)+"%";
+const name=s=>{const L=T[lang];if(/^(light|split):/.test(s))return `${L.light}, ${s.split(":")[1]} ${L.cycle}${s.startsWith("split")?(lang=="tr"?" (yönler sırayla)":" (one road at a time)"):""}`;if(s.startsWith("safe:const"))return lang=="tr"?"Tam gaz ve kurallar":"Full throttle with rules";if(s=="safe:random")return lang=="tr"?"Rastgele sürüş ve kurallar":"Random driving with rules";return s.startsWith("safe:")?L.airules:L.ai};
+const waits=R.map(r=>{let s=Array(N).fill(0);return r.v.map((v,k)=>{if(k)v.forEach((x,i)=>{if(Math.abs(x)<.5&&!r.done[k-1][i])s[i]+=DT});return s.reduce((a,b)=>a+b)/N})});
+const mean=a=>a.reduce((x,y)=>x+y,0)/a.length,energy=R.map(r=>r.wh.map(mean));
+$("#views").innerHTML=R.map((r,i)=>`<div class="card"><h3><i style="background:var(--${i?"b":"a"})"></i><span class="n"></span></h3><canvas class="map"></canvas><div class="kpi">${["crossed","wait","use","speed"].map(k=>`<div><b data-k="${k}"></b><span data-t="${k}"></span></div>`).join("")}</div></div>`).join("");
+$("#charts").innerHTML=R.map(()=>`<div class="card"><h3 class="n"></h3><canvas class="chart" height="230"></canvas></div>`).join("");
+const maps=[...document.querySelectorAll(".map")],charts=[...document.querySelectorAll(".chart")];
+function fit(c,h){const w=c.clientWidth,d=devicePixelRatio||1;h=h||+c.getAttribute("data-h")||230;if(c.width!=Math.round(w*d)||c.height!=Math.round(h*d)){c.width=Math.round(w*d);c.height=Math.round(h*d);c.style.height=h+"px"}const g=c.getContext("2d");g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);return[g,w,h]}
+const VIEW=62;
+function map(i){const r=R[i],k=at(r),c=maps[i],w0=c.clientWidth,[g,w,h]=fit(c,Math.min(w0,520)),s=h/(2*VIEW),X=x=>w/2+x*s,Y=y=>h/2-y*s,W=w/2/s;
+g.fillStyle=css("--road");g.fillRect(X(-3.5),0,7*s,h);g.fillRect(0,Y(3.5),w,7*s);g.fillRect(X(-7),Y(7),14*s,14*s);
+g.strokeStyle=css("--card");g.lineWidth=1.5;g.setLineDash([8,8]);g.beginPath();for(const a of[-1,1]){g.moveTo(X(0),Y(7*a));g.lineTo(X(0),Y(VIEW*a));g.moveTo(X(7*a),Y(0));g.lineTo(X(W*a),Y(0))}g.stroke();g.setLineDash([]);
+for(let a=0;a<4;a++){const p=a*Math.PI/2,co=Math.cos(p),si=Math.sin(p),q=(x,y)=>[X(co*x-si*y),Y(si*x+co*y)];g.beginPath();g.moveTo(...q(.2,-7));g.lineTo(...q(3.5,-7));g.lineWidth=3;g.strokeStyle=css("--card");g.stroke();
+if(r.is_light){const L=r.light[k][a];g.beginPath();g.arc(...q(6.5,-9.5),2.1*s,0,7);g.fillStyle=["#d32f2f","#f2b035","#2e9e54"][L];g.fill();g.strokeStyle=css("--ink");g.lineWidth=1;g.stroke();g.fillStyle="#fff";}}
+for(let j=0;j<N;j++){const x=X(r.x[k][j]),y=Y(r.y[k][j]);if(x<-9||y<-9||x>w+9||y>h+9)continue;g.save();g.translate(x,y);g.rotate(-r.yaw[k][j]);const z=1.35;g.fillStyle=r.hit[k][j]?css("--bad"):r.done[k][j]?css("--ok"):r.fix[k][j]?css("--fix"):col(i);g.beginPath();g.roundRect(-2*s*z,-.9*s*z,4*s*z,1.8*s*z,3);g.fill();g.strokeStyle=j==car?css("--ink"):css("--card");g.lineWidth=j==car?2.5:1;g.stroke();g.restore();g.fillStyle=css("--ink");g.font="12px system-ui";g.textAlign="center";g.fillText(j+1,x+3*s+6,y-2*s-2)}
+const L=T[lang],v=maps[i].parentNode.querySelectorAll("[data-k]"),act=r.v[k].filter((_,j)=>!r.done[k][j]);v[0].textContent=r.done[k].reduce((a,b)=>a+b)+" / "+N;v[1].textContent=num(waits[i][k])+" s";v[2].textContent=num(energy[i][k])+" Wh";v[3].textContent=act.length?num(mean(act)*3.6,0)+(lang=="tr"?" km/sa":" km/h"):"–"}
+function axes(g,w,h,lo,hi,d){const l=44,b=24,x=s=>l+(w-l-10)*s/tEnd,y=v=>8+(h-b-8)*(hi-v)/(hi-lo);g.font="12px system-ui";g.lineWidth=1;g.textAlign="right";const st=[1,2,5,10,20,50,100].find(q=>(hi-lo)/q<=6)||200;for(let v=Math.ceil(lo/st)*st;v<=hi;v+=st){g.strokeStyle=css("--line");g.beginPath();g.moveTo(l,y(v));g.lineTo(w-10,y(v));g.stroke();g.fillStyle=css("--soft");g.fillText(v,l-6,y(v)+4)}g.textAlign="center";for(let s=0;s<=tEnd;s+=tEnd>60?20:10)g.fillText(s+" s",x(s),h-6);g.strokeStyle=css("--ink");g.beginPath();g.moveTo(x(t),8);g.lineTo(x(t),h-b);g.stroke();return[x,y]}
+const scale={v:3.6,a:1,kw:1},val=(r,k,j)=>r[metric][k][j]*scale[metric];
+function line(g,x,y,n,f,c,w){g.strokeStyle=c;g.lineWidth=w;g.lineJoin="round";g.beginPath();for(let k=0;k<n;k++)g[k?"lineTo":"moveTo"](x(k*DT),y(f(k)));g.stroke()}
+function range(){let lo=0,hi=0;R.forEach(r=>r[metric].forEach(a=>a.forEach(v=>{lo=Math.min(lo,v);hi=Math.max(hi,v)})));return[lo*scale[metric]*1.05,hi*scale[metric]*1.05]}
+let rng;function chart(i){const r=R[i],[g,w,h]=fit(charts[i]),[x,y]=axes(g,w,h,...rng),end=j=>{const k=r.done.findIndex(d=>d[j]);return k<0?r.x.length:k+1};for(let j=0;j<N;j++)if(j!=car)line(g,x,y,end(j),k=>val(r,k,j),css("--other"),1);line(g,x,y,end(car),k=>val(r,k,car),col(i),2.5)}
+function drawEnergy(){const[g,w,h]=fit($("#energy"),240),hi=Math.max(...energy.flat())*1.1,lo=Math.min(0,...energy.flat())*1.2,[x,y]=axes(g,w,h,lo,hi);R.forEach((r,i)=>{line(g,x,y,r.x.length,k=>energy[i][k],col(i),2.5);const k=r.x.length-1;g.fillStyle=css("--ink");g.textAlign=x(k*DT)>w-190?"right":"left";g.fillText(`${name(r.source)}: ${num(energy[i][k])} Wh`,x(k*DT)+(g.textAlign=="left"?6:0),y(energy[i][k])-8)})}
+function draw(){R.forEach((_,i)=>{map(i);chart(i)});drawEnergy();$("#time").textContent=num(t)+" s";$("#seek").value=Math.round(t/DT)}
+function faultName(f){return f.split(",").map(p=>{const[a,b]=p.split("="),x=T[lang].f[a];return typeof x=="function"?x(+b):x}).join(" + ")}
+function text(){const L=T[lang];document.documentElement.lang=lang;document.title=L.title;document.querySelectorAll("[data-t]").forEach(e=>e.textContent=L[e.dataset.t]);$("#lang").textContent=lang=="tr"?"English":"Türkçe";$("#play").textContent=playing?L.pause:L.play;
+document.querySelectorAll("#views .n,#charts .n").forEach((e,i)=>e.textContent=name(R[i%R.length].source));
+$("#car").innerHTML=R[0].maneuver.map((m,j)=>`<option value="${j}">${L.car} ${j+1} (${L.dir[m]})</option>`).join("");$("#car").value=car;$("#metric").innerHTML=["v","a","kw"].map(k=>`<option value="${k}">${L[k]}</option>`).join("");$("#metric").value=metric;
+$("#legend").innerHTML=[["a",name(R[0].source)+": "+L.blue],["b",name(R[1].source)+": "+L.blue],["fix",L.fix],["ok",L.done],["bad",L.hit]].map(([c,s])=>`<span><i style="background:var(--${c})"></i>${s}</span>`).join("");
+const B=D.benchmark,keys=Object.keys(B.results);$("#benchNote").textContent=L.benchNote(B.results[keys[0]].episodes);
+$("#bench").innerHTML=`<tr>${[L.driver,L.crash,L.ok,L.w,L.t,L.e,L.co2,L.flow].map(h=>`<th>${h}</th>`).join("")}</tr>`+keys.map(k=>{const r=B.results[k];return`<tr><td>${name(k)}</td><td>${pct(r.collision_rate)}</td><td>${pct(r.all_cross_rate)}</td><td>${num(r.waiting_s_per_car)}</td><td>${num(r.travel_s_per_car)}</td><td>${num(r.energy_wh_per_car)}</td><td>${num(r.co2_g_per_car)}</td><td>${num(r.flow_cars_per_h,0)}</td></tr>`}).join("");
+const F=D.faults;$("#faultNote").textContent=L.faultNote(F.episodes);$("#faults").innerHTML=`<tr>${[L.fault,L.crash,L.timeout,L.w,L.e,L.before].map(h=>`<th>${h}</th>`).join("")}</tr>`+Object.entries(F.with_answers).map(([k,r])=>`<tr><td>${faultName(k)}</td><td>${pct(r.collision_rate)}</td><td>${pct(r.timeout_rate)}</td><td>${num(r.waiting_s_per_car)}</td><td>${num(r.energy_wh_per_car)}</td><td>${pct(1-F.without_answers[k].all_cross_rate)}</td></tr>`).join("");
+rng=range();draw()}
+function tick(now){if(!playing)return;t+=Math.min(now-last,100)/1000*+$("#speed").value;last=now;if(t>=tEnd){t=tEnd;playing=false;$("#play").textContent=T[lang].play}draw();requestAnimationFrame(tick)}
+$("#play").onclick=()=>{playing=!playing;if(playing){if(t>=tEnd)t=0;last=performance.now();requestAnimationFrame(tick)}$("#play").textContent=T[lang][playing?"pause":"play"]};
+$("#seek").max=Math.round(tEnd/DT);$("#seek").oninput=e=>{t=e.target.value*DT;draw()};$("#car").onchange=e=>{car=+e.target.value;draw()};$("#metric").onchange=e=>{metric=e.target.value;rng=range();draw()};$("#lang").onclick=()=>{lang=lang=="tr"?"en":"tr";text()};
+maps.forEach((c,i)=>{c.style.cursor="pointer";c.onclick=e=>{const r=R[i],k=at(r),b=c.getBoundingClientRect(),s=b.height/(2*VIEW);let best=20;for(let j=0;j<N;j++){const d=Math.hypot(b.width/2+r.x[k][j]*s-(e.clientX-b.left),b.height/2-r.y[k][j]*s-(e.clientY-b.top));if(d<best){best=d;car=j}}$("#car").value=car;draw()}});
+const tip=$("#tip");[...charts,$("#energy")].forEach((c,i)=>{c.onmousemove=e=>{const b=c.getBoundingClientRect(),s=(e.clientX-b.left-44)/(b.width-54)*tEnd;if(s<0||s>tEnd){tip.style.display="none";return}const k=r=>Math.min(Math.round(s/DT),r.x.length-1);tip.textContent=i<2?`${num(s)} s\n${T[lang].car} ${car+1}: ${num(val(R[i],k(R[i]),car))}`:`${num(s)} s\n`+R.map((r,j)=>`${name(r.source)}: ${num(energy[j][k(r)])} Wh`).join("\n");tip.style.display="block";tip.style.left=Math.min(e.clientX+14,innerWidth-230)+"px";tip.style.top=e.clientY+14+"px"};c.onmouseleave=()=>tip.style.display="none"});
+addEventListener("resize",draw);matchMedia("(prefers-color-scheme:dark)").addEventListener("change",draw);
+if(location.hash){const p=new URLSearchParams(location.hash.slice(1));lang=p.get("lang")||lang;t=+(p.get("t")||0)}
+text();
+</script></body></html>

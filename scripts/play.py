@@ -86,13 +86,7 @@ class Display:
         # Runs before the environment resets itself, so the end of the run is still visible
         terminated, time_outs = self.original_get_dones()
         env, name = self.env, self.env.agent_names[0]
-        crashed = env._collided[0].tolist()
-        finished = env.finished[0].tolist()
-        corrected = env.overridden[0].tolist() if hasattr(env, "overridden") else [False] * len(finished)
-        for i, body in enumerate(self.bodies):
-            self.colors[body] = RED if crashed[i] else GREEN if finished[i] else ORANGE if corrected[i] else BLUE
-        self.model.shape_color.assign(self.colors)
-        self.crossed = sum(finished)
+        crashed, finished = self._color_cars()
         if terminated[name][0] or time_outs[name][0]:
             self.runs += 1
             self.good_runs += all(finished) and not any(crashed)
@@ -101,6 +95,16 @@ class Display:
                 env.sim.render()
             print(f"Run {self.runs}: {self.crossed} of {len(finished)} cars crossed, {sum(crashed)} crashed")
         return terminated, time_outs
+
+    def _color_cars(self) -> tuple[list[bool], list[bool]]:
+        env = self.env
+        crashed, finished = env._collided[0].tolist(), env.finished[0].tolist()
+        corrected = env.overridden[0].tolist() if hasattr(env, "overridden") else [False] * len(finished)
+        for i, body in enumerate(self.bodies):
+            self.colors[body] = RED if crashed[i] else GREEN if finished[i] else ORANGE if corrected[i] else BLUE
+        self.model.shape_color.assign(self.colors)
+        self.crossed = sum(finished)
+        return crashed, finished
 
     def _panel(self, imgui) -> None:
         imgui.set_next_window_pos(imgui.ImVec2(1190, 300), imgui.Cond_.first_use_ever)
