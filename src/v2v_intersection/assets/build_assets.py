@@ -8,6 +8,7 @@ Produces:
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
@@ -32,6 +33,18 @@ WHEEL_MASS = 22.5         # [kg] x4  -> total vehicle mass = 1400.0 kg
 
 def _set_display_color(prim: Usd.Prim, rgb: tuple[float, float, float]) -> None:
     UsdGeom.Gprim(prim).CreateDisplayColorAttr([Gf.Vec3f(*rgb)])
+
+
+def _add_drive(joint: UsdPhysics.RevoluteJoint, stiffness: float, damping: float, max_torque: float) -> None:
+    """Give a joint a motor. PhysX ignores joint targets without one; Newton does not need it.
+
+    Same values [per rad] as the actuators in ackermann_car_cfg.py, which set the final ones. USD counts in degrees.
+    """
+    drive = UsdPhysics.DriveAPI.Apply(joint.GetPrim(), "angular")
+    drive.CreateTypeAttr("force")
+    drive.CreateStiffnessAttr(math.radians(stiffness))
+    drive.CreateDampingAttr(math.radians(damping))
+    drive.CreateMaxForceAttr(max_torque)
 
 
 def _bind_physics_material(stage: Usd.Stage, prim: Usd.Prim, mat_path: str) -> None:
@@ -145,6 +158,7 @@ def build_ackermann_car(output_path: Path) -> None:
             steer_joint.CreateLocalRot1Attr().Set(Gf.Quatf(1.0, 0.0, 0.0, 0.0))
             steer_joint.CreateLowerLimitAttr(-MAX_STEER_DEG)
             steer_joint.CreateUpperLimitAttr(MAX_STEER_DEG)
+            _add_drive(steer_joint, stiffness=1500.0, damping=120.0, max_torque=400.0)
 
             parent_path = knuckle_path
             joint_local_pos0 = Gf.Vec3f(0.0, 0.0, 0.0)
@@ -178,6 +192,7 @@ def build_ackermann_car(output_path: Path) -> None:
         wheel_joint.CreateLocalPos1Attr().Set(Gf.Vec3f(0.0, 0.0, 0.0))
         wheel_joint.CreateLocalRot0Attr().Set(Gf.Quatf(1.0, 0.0, 0.0, 0.0))
         wheel_joint.CreateLocalRot1Attr().Set(Gf.Quatf(1.0, 0.0, 0.0, 0.0))
+        _add_drive(wheel_joint, stiffness=0.0, damping=250.0, max_torque=800.0)
 
         filtered_targets.append(Sdf.Path(wheel_path))
 

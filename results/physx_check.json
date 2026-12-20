@@ -1,0 +1,286 @@
+{
+  "note": "Same test as eight_car_benchmark.json with physics=ovphysx (PhysX) instead of Newton. The road overlay, which has no physics, is left out.",
+  "seeds": [
+    4001,
+    4002
+  ],
+  "episodes_per_seed": 512,
+  "results": {
+    "light:40": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.5206298828125,
+      "waiting_s_per_car": 5.936872482299805,
+      "travel_s_per_car": 26.705982208251953,
+      "energy_wh_per_car": 41.73998260498047,
+      "co2_g_per_car": 19.784751892089844,
+      "petrol_co2_g_per_car": 71.25048065185547,
+      "petrol_fuel_g_per_car": 22.72611427307129,
+      "petrol_nox_g_per_car": 0.028353696689009666,
+      "petrol_pm_g_per_car": 0.0011779101332649589,
+      "petrol_co2_stop_start_g_per_car": 55.717994689941406,
+      "mean_abs_jerk_mps3": 0.4480985403060913,
+      "time_until_all_crossed_s": 39.01178741455078,
+      "flow_cars_per_h": 754.7786254882812,
+      "lane_deviation_mean_of_max_m": 0.17696425318717957,
+      "lane_deviation_max_m": 0.6175544261932373
+    },
+    "light:60": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.5189208984375,
+      "waiting_s_per_car": 8.477078437805176,
+      "travel_s_per_car": 29.14516830444336,
+      "energy_wh_per_car": 41.94346618652344,
+      "co2_g_per_car": 19.88120460510254,
+      "petrol_co2_g_per_car": 77.69041442871094,
+      "petrol_fuel_g_per_car": 24.78030776977539,
+      "petrol_nox_g_per_car": 0.03126342222094536,
+      "petrol_pm_g_per_car": 0.0013346495106816292,
+      "petrol_co2_stop_start_g_per_car": 55.490478515625,
+      "mean_abs_jerk_mps3": 0.41672569513320923,
+      "time_until_all_crossed_s": 44.41630172729492,
+      "flow_cars_per_h": 673.90380859375,
+      "lane_deviation_mean_of_max_m": 0.1759473830461502,
+      "lane_deviation_max_m": 0.6135940551757812
+    },
+    "models/eight_car.pt": {
+      "episodes": 1024,
+      "all_cross_rate": 0.9775390625,
+      "car_cross_rate": 0.9779052734375,
+      "collision_rate": 0.0224609375,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.00012487512140069157,
+      "waiting_s_per_car": 0.0007492503500543535,
+      "travel_s_per_car": 19.61030387878418,
+      "energy_wh_per_car": 32.70671463012695,
+      "co2_g_per_car": 15.502983093261719,
+      "petrol_co2_g_per_car": 46.18830108642578,
+      "petrol_fuel_g_per_car": 14.732144355773926,
+      "petrol_nox_g_per_car": 0.0166231170296669,
+      "petrol_pm_g_per_car": 0.0005247163935564458,
+      "petrol_co2_stop_start_g_per_car": 46.18637466430664,
+      "mean_abs_jerk_mps3": 0.4310973882675171,
+      "time_until_all_crossed_s": 25.3177433013916,
+      "flow_cars_per_h": 1146.9356689453125,
+      "lane_deviation_mean_of_max_m": 0.16601569950580597,
+      "lane_deviation_max_m": 0.60015869140625
+    },
+    "safe:models/eight_car.pt": {
+      "episodes": 1024,
+      "all_cross_rate": 1.0,
+      "car_cross_rate": 1.0,
+      "collision_rate": 0.0,
+      "offroad_rate": 0.0,
+      "timeout_rate": 0.0,
+      "cars_that_stop_rate": 0.0010986328125,
+      "waiting_s_per_car": 0.0011230469681322575,
+      "travel_s_per_car": 19.715600967407227,
+      "energy_wh_per_car": 33.317203521728516,
+      "co2_g_per_car": 15.792356491088867,
+      "petrol_co2_g_per_car": 46.68295669555664,
+      "petrol_fuel_g_per_car": 14.889914512634277,
+      "petrol_nox_g_per_car": 0.016909567639231682,
+      "petrol_pm_g_per_car": 0.0005440565873868763,
+      "petrol_co2_stop_start_g_per_car": 46.680023193359375,
+      "mean_abs_jerk_mps3": 0.4806448817253113,
+      "time_until_all_crossed_s": 25.445959091186523,
+      "flow_cars_per_h": 1140.8189697265625,
+      "lane_deviation_mean_of_max_m": 0.16489961743354797,
+      "lane_deviation_max_m": 0.60491943359375,
+      "overridden_time_rate": 0.009666262194514275,
+      "cars_overridden_rate": 0.20849609375
+    }
+  },
+  "comparisons": [
+    {
+      "source": "models/eight_car.pt",
+      "reference": "light:40",
+      "episodes": 1001,
+      "wait_s": {
+        "change": -0.9998741149902344,
+        "low": -1.0,
+        "high": -0.9996128678321838
+      },
+      "travel_s": {
+        "change": -0.2663085460662842,
+        "low": -0.27081099152565,
+        "high": -0.2617572546005249
+      },
+      "energy_wh": {
+        "change": -0.21684712171554565,
+        "low": -0.21993474662303925,
+        "high": -0.21379290521144867
+      },
+      "petrol_co2_g": {
+        "change": -0.3523222804069519,
+        "low": -0.35668766498565674,
+        "high": -0.3481292426586151
+      },
+      "petrol_fuel_g": {
+        "change": -0.35232728719711304,
+        "low": -0.3566928505897522,
+        "high": -0.34813418984413147
+      },
+      "petrol_nox_g": {
+        "change": -0.41437941789627075,
+        "low": -0.4188889265060425,
+        "high": -0.4097893536090851
+      },
+      "petrol_pm_g": {
+        "change": -0.5552474856376648,
+        "low": -0.5605133771896362,
+        "high": -0.5501384139060974
+      },
+      "petrol_co2_stop_start_g": {
+        "change": -0.1713942289352417,
+        "low": -0.17423035204410553,
+        "high": -0.16857308149337769
+      }
+    },
+    {
+      "source": "models/eight_car.pt",
+      "reference": "light:60",
+      "episodes": 1001,
+      "wait_s": {
+        "change": -0.9999115467071533,
+        "low": -1.0,
+        "high": -0.9997280836105347
+      },
+      "travel_s": {
+        "change": -0.3271438479423523,
+        "low": -0.33294039964675903,
+        "high": -0.32134512066841125
+      },
+      "energy_wh": {
+        "change": -0.2205696702003479,
+        "low": -0.22371840476989746,
+        "high": -0.21744005382061005
+      },
+      "petrol_co2_g": {
+        "change": -0.40553826093673706,
+        "low": -0.41042768955230713,
+        "high": -0.4004822373390198
+      },
+      "petrol_fuel_g": {
+        "change": -0.40554535388946533,
+        "low": -0.4104348421096802,
+        "high": -0.40048933029174805
+      },
+      "petrol_nox_g": {
+        "change": -0.4683946967124939,
+        "low": -0.4736330509185791,
+        "high": -0.463071346282959
+      },
+      "petrol_pm_g": {
+        "change": -0.6070033311843872,
+        "low": -0.6123228073120117,
+        "high": -0.6014466881752014
+      },
+      "petrol_co2_stop_start_g": {
+        "change": -0.16795408725738525,
+        "low": -0.17076073586940765,
+        "high": -0.1651289463043213
+      }
+    },
+    {
+      "source": "safe:models/eight_car.pt",
+      "reference": "light:40",
+      "episodes": 1024,
+      "wait_s": {
+        "change": -0.9998108148574829,
+        "low": -0.999987781047821,
+        "high": -0.9995694160461426
+      },
+      "travel_s": {
+        "change": -0.26175326108932495,
+        "low": -0.2663004696369171,
+        "high": -0.2571202516555786
+      },
+      "energy_wh": {
+        "change": -0.20179152488708496,
+        "low": -0.20511847734451294,
+        "high": -0.19838973879814148
+      },
+      "petrol_co2_g": {
+        "change": -0.34480488300323486,
+        "low": -0.34895575046539307,
+        "high": -0.3401820957660675
+      },
+      "petrol_fuel_g": {
+        "change": -0.3448103666305542,
+        "low": -0.3489611744880676,
+        "high": -0.34018757939338684
+      },
+      "petrol_nox_g": {
+        "change": -0.40362048149108887,
+        "low": -0.4081170856952667,
+        "high": -0.39865463972091675
+      },
+      "petrol_pm_g": {
+        "change": -0.5381170511245728,
+        "low": -0.5432822108268738,
+        "high": -0.5324286222457886
+      },
+      "petrol_co2_stop_start_g": {
+        "change": -0.162209153175354,
+        "low": -0.16514185070991516,
+        "high": -0.15905578434467316
+      }
+    },
+    {
+      "source": "safe:models/eight_car.pt",
+      "reference": "light:60",
+      "episodes": 1024,
+      "wait_s": {
+        "change": -0.9998674988746643,
+        "low": -0.9999914169311523,
+        "high": -0.9996970295906067
+      },
+      "travel_s": {
+        "change": -0.3235378861427307,
+        "low": -0.3292045295238495,
+        "high": -0.3177372217178345
+      },
+      "energy_wh": {
+        "change": -0.20566391944885254,
+        "low": -0.2089947611093521,
+        "high": -0.202335923910141
+      },
+      "petrol_co2_g": {
+        "change": -0.3991156220436096,
+        "low": -0.4042987525463104,
+        "high": -0.39418286085128784
+      },
+      "petrol_fuel_g": {
+        "change": -0.39912307262420654,
+        "low": -0.4043062627315521,
+        "high": -0.39419025182724
+      },
+      "petrol_nox_g": {
+        "change": -0.4591261148452759,
+        "low": -0.4645707607269287,
+        "high": -0.4539858102798462
+      },
+      "petrol_pm_g": {
+        "change": -0.5923599004745483,
+        "low": -0.5980978608131409,
+        "high": -0.5867020487785339
+      },
+      "petrol_co2_stop_start_g": {
+        "change": -0.15877419710159302,
+        "low": -0.16165970265865326,
+        "high": -0.15573400259017944
+      }
+    }
+  ]
+}

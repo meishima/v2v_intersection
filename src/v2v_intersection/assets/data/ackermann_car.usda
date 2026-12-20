@@ -74,8 +74,14 @@ def Xform "Car"
 
     def Scope "Joints"
     {
-        def PhysicsRevoluteJoint "steer_fl_joint"
+        def PhysicsRevoluteJoint "steer_fl_joint" (
+            prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+        )
         {
+            float drive:angular:physics:damping = 2.0943952
+            float drive:angular:physics:maxForce = 400
+            float drive:angular:physics:stiffness = 26.17994
+            uniform token drive:angular:physics:type = "force"
             uniform token physics:axis = "Z"
             rel physics:body0 = </Car/chassis>
             rel physics:body1 = </Car/knuckle_fl>
@@ -87,8 +93,14 @@ def Xform "Car"
             float physics:upperLimit = 32
         }
 
-        def PhysicsRevoluteJoint "wheel_fl_joint"
+        def PhysicsRevoluteJoint "wheel_fl_joint" (
+            prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+        )
         {
+            float drive:angular:physics:damping = 4.363323
+            float drive:angular:physics:maxForce = 800
+            float drive:angular:physics:stiffness = 0
+            uniform token drive:angular:physics:type = "force"
             uniform token physics:axis = "Y"
             rel physics:body0 = </Car/knuckle_fl>
             rel physics:body1 = </Car/wheel_fl>
@@ -98,8 +110,14 @@ def Xform "Car"
             quatf physics:localRot1 = (1, 0, 0, 0)
         }
 
-        def PhysicsRevoluteJoint "steer_fr_joint"
+        def PhysicsRevoluteJoint "steer_fr_joint" (
+            prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+        )
         {
+            float drive:angular:physics:damping = 2.0943952
+            float drive:angular:physics:maxForce = 400
+            float drive:angular:physics:stiffness = 26.17994
+            uniform token drive:angular:physics:type = "force"
             uniform token physics:axis = "Z"
             rel physics:body0 = </Car/chassis>
             rel physics:body1 = </Car/knuckle_fr>
@@ -111,8 +129,14 @@ def Xform "Car"
             float physics:upperLimit = 32
         }
 
-        def PhysicsRevoluteJoint "wheel_fr_joint"
+        def PhysicsRevoluteJoint "wheel_fr_joint" (
+            prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+        )
         {
+            float drive:angular:physics:damping = 4.363323
+            float drive:angular:physics:maxForce = 800
+            float drive:angular:physics:stiffness = 0
+            uniform token drive:angular:physics:type = "force"
             uniform token physics:axis = "Y"
             rel physics:body0 = </Car/knuckle_fr>
             rel physics:body1 = </Car/wheel_fr>
@@ -122,8 +146,14 @@ def Xform "Car"
             quatf physics:localRot1 = (1, 0, 0, 0)
         }
 
-        def PhysicsRevoluteJoint "wheel_rl_joint"
+        def PhysicsRevoluteJoint "wheel_rl_joint" (
+            prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+        )
         {
+            float drive:angular:physics:damping = 4.363323
+            float drive:angular:physics:maxForce = 800
+            float drive:angular:physics:stiffness = 0
+            uniform token drive:angular:physics:type = "force"
             uniform token physics:axis = "Y"
             rel physics:body0 = </Car/chassis>
             rel physics:body1 = </Car/wheel_rl>
@@ -133,8 +163,14 @@ def Xform "Car"
             quatf physics:localRot1 = (1, 0, 0, 0)
         }
 
-        def PhysicsRevoluteJoint "wheel_rr_joint"
+        def PhysicsRevoluteJoint "wheel_rr_joint" (
+            prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+        )
         {
+            float drive:angular:physics:damping = 4.363323
+            float drive:angular:physics:maxForce = 800
+            float drive:angular:physics:stiffness = 0
+            uniform token drive:angular:physics:type = "force"
             uniform token physics:axis = "Y"
             rel physics:body0 = </Car/chassis>
             rel physics:body1 = </Car/wheel_rr>

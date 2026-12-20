@@ -82,6 +82,24 @@ Eğitim, yeni rastgele tohumlarla iki kez baştan yapılmıştır. Her eğitimin
 Ortalama tasarruf: %20,4. Tekrarlarda güvenlik kurallarının durma payı ikinci aşamada 0,5 m yerine
 1,0 m idi.
 
+## PhysX ile doğrulama
+
+Model Newton fizik motorunda (MuJoCo Warp) eğitilmiştir. Aynı bölümler, model yeniden eğitilmeden, tez önerisinde adı
+geçen PhysX motorunda da sürülmüştür.
+
+| Fizik motoru | Sürücü | Kazalı bölüm | Tüm araçlar geçti | Bekleme (s) | Enerji (Wh) | Enerji tasarrufu (40 s ışığa göre) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Newton | Yapay zekâ + kurallar | %0,0 | %100,0 | 0,0 | 33,5 | %20,0 (19,7–20,3) |
+| Newton | Yapay zekâ, kuralsız | %2,1 | %97,9 | 0,0 | 32,9 | %21,4 (21,1–21,7) |
+| Newton | Trafik ışığı, 40 s | %0,0 | %100,0 | 5,9 | 41,8 | – |
+| PhysX | Yapay zekâ + kurallar | %0,0 | %100,0 | 0,0 | 33,3 | %20,2 (19,8–20,5) |
+| PhysX | Yapay zekâ, kuralsız | %2,2 | %97,8 | 0,0 | 32,7 | %21,7 (21,4–22,0) |
+| PhysX | Trafik ışığı, 40 s | %0,0 | %100,0 | 5,9 | 41,7 | – |
+
+Sonuçlar neredeyse aynıdır; model tek bir fizik motoruna bağlı değildir. Yalnızca görüntüden oluşan yol çizimi PhysX
+denemesinde kullanılmamıştır; araçlar ayrı bir zemin üzerinde gittiği için bu, sürüşü etkilemez. Eğitim, arıza testleri
+ve ayar karşılaştırması yalnızca Newton ile yapılmıştır.
+
 ## Eğitim ayarlarının karşılaştırması
 
 Her denemede tek bir ayar değiştirilip eğitimin birinci aşaması (600 güncelleme) baştan yapılmıştır. Her eğitimin son
@@ -150,4 +168,4 @@ konum doğruluğuna göre ek mesafe.
 - Her bölümde tam 8 araç vardır. Sürekli trafik akışı denenmemiştir; "araç/saat" kavşağın kapasitesi değildir.
 - Trafik ışığı sabit zamanlıdır. Trafiğe uyum sağlayan akıllı ışıklarla karşılaştırma yapılmamıştır.
 - Yanlış bilgi gönderen araçlar, iki susan araç ve ıslak yol denenmemiştir.
-- Fizik motoru Newton'dur (MuJoCo Warp); tez önerisinde adı geçen PhysX ile doğrulama yapılmamıştır.
+- Arıza testleri yalnızca Newton fizik motorunda yapılmıştır, PhysX ile tekrarlanmamıştır.

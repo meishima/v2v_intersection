@@ -146,6 +146,22 @@ points. Two of them are right at 20% (19.98% before rounding, 95% interval about
 not clearly more. The repeats differ from the original in one setting besides the seed: in stage two, the safety rules
 kept a stop buffer of 1.0 m instead of 0.5 m. Full numbers: `results/eight_car_repeats.json`.
 
+### Check in PhysX
+
+The model was trained in Newton. The same 1,024 episodes, driven in PhysX without retraining:
+
+| Engine | Driver | Episodes with a crash | Waiting | Energy | Energy vs `light:40` |
+|---|---|---|---|---|---|
+| Newton | AI + rules | 0 | 0.0 s | 33.5 Wh | -20.0% |
+| PhysX | AI + rules | 0 | 0.0 s | 33.3 Wh | -20.2% |
+| Newton | AI alone | 2.1% | 0.0 s | 32.9 Wh | -21.4% |
+| PhysX | AI alone | 2.2% | 0.0 s | 32.7 Wh | -21.7% |
+
+To repeat it, install `ovphysx` (NVIDIA asks you to accept its license) and add
+`physics=ovphysx env.scene.intersection=null` to the command. PhysX cannot copy the road overlay, which is only a
+picture. It also needs the motor drives in `ackermann_car.usda`: without them it ignores steering and wheel targets.
+The fault tests were done in Newton only. Full numbers: `results/physx_check.json`.
+
 ### Training settings
 
 `scripts/settings_study.sh` repeats stage one of the 8-car training with one setting changed at a time. The last checkpoint

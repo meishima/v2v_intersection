@@ -96,8 +96,8 @@ def draw_position_errors(faults: dict) -> None:
     plt.close(figure)
 
 
-def change(comparisons: list[dict], reference: str, key: str) -> str:
-    entry = next(c for c in comparisons if c["source"] == AI and c["reference"] == reference)[key]
+def change(comparisons: list[dict], reference: str, key: str, source: str = AI) -> str:
+    entry = next(c for c in comparisons if c["source"] == source and c["reference"] == reference)[key]
     low, high = sorted((-entry["low"], -entry["high"]))
     if round(1000 * low) == round(1000 * high):
         return percent(-entry["change"])
@@ -172,6 +172,16 @@ def main() -> None:
           for side in ("without_answers", "with_answers"))] for text in faults["with_answers"]],
     )  # fmt: skip
 
+    physx = load("physx_check.json")
+    engines = table(
+        ["Fizik motoru", "Sürücü", "Kazalı bölüm", "Tüm araçlar geçti", "Bekleme (s)", "Enerji (Wh)",
+         "Enerji tasarrufu (40 s ışığa göre)"],
+        [[engine, DRIVERS[name], percent(r["collision_rate"]), percent(r["all_cross_rate"]),
+          num(r["waiting_s_per_car"]), num(r["energy_wh_per_car"]),
+          "–" if name == "light:40" else change(data["comparisons"], "light:40", "energy_wh", name)]
+         for engine, data in (("Newton", benchmark), ("PhysX", physx))
+         for name in (AI, "models/eight_car.pt", "light:40") for r in [data["results"][name]]],
+    )  # fmt: skip
     variants = {
         "normal_seed_42": "Normal ayarlar, tohum 42",
         "normal_seed_43": "Normal ayarlar, tohum 43",
@@ -253,6 +263,17 @@ Eğitim, yeni rastgele tohumlarla iki kez baştan yapılmıştır. Her eğitimin
 Ortalama tasarruf: {percent(sum(saved) / 3)}. Tekrarlarda güvenlik kurallarının durma payı ikinci aşamada 0,5 m yerine
 1,0 m idi.
 
+## PhysX ile doğrulama
+
+Model Newton fizik motorunda (MuJoCo Warp) eğitilmiştir. Aynı bölümler, model yeniden eğitilmeden, tez önerisinde adı
+geçen PhysX motorunda da sürülmüştür.
+
+{engines}
+
+Sonuçlar neredeyse aynıdır; model tek bir fizik motoruna bağlı değildir. Yalnızca görüntüden oluşan yol çizimi PhysX
+denemesinde kullanılmamıştır; araçlar ayrı bir zemin üzerinde gittiği için bu, sürüşü etkilemez. Eğitim, arıza testleri
+ve ayar karşılaştırması yalnızca Newton ile yapılmıştır.
+
 ## Eğitim ayarlarının karşılaştırması
 
 Her denemede tek bir ayar değiştirilip eğitimin birinci aşaması (600 güncelleme) baştan yapılmıştır. Her eğitimin son
@@ -292,7 +313,7 @@ konum doğruluğuna göre ek mesafe.
 - Her bölümde tam 8 araç vardır. Sürekli trafik akışı denenmemiştir; "araç/saat" kavşağın kapasitesi değildir.
 - Trafik ışığı sabit zamanlıdır. Trafiğe uyum sağlayan akıllı ışıklarla karşılaştırma yapılmamıştır.
 - Yanlış bilgi gönderen araçlar, iki susan araç ve ıslak yol denenmemiştir.
-- Fizik motoru Newton'dur (MuJoCo Warp); tez önerisinde adı geçen PhysX ile doğrulama yapılmamıştır.
+- Arıza testleri yalnızca Newton fizik motorunda yapılmıştır, PhysX ile tekrarlanmamıştır.
 """
     (RESULTS / "benchmark_raporu.md").write_text(report)
     print(f"Wrote {RESULTS / 'benchmark_raporu.md'}")
